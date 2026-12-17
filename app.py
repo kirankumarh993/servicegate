@@ -54,7 +54,7 @@ with st.sidebar:
 
     st.divider()
     st.header("2. Quick Policy Presets")
-    p1, p2, p3 = st.columns(3)
+    p1, p2, p3 = st.columns([1.3, 1.0, 0.9])
     if p1.button("Balanced", use_container_width=True, help="Default operating guardrails"):
         st.session_state.max_fleet = 1000
         st.session_state.green_tat = 2.5
