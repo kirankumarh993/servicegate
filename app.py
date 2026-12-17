@@ -20,6 +20,12 @@ if "cities_df" not in st.session_state:
     st.session_state.cities_df = load_sample_data()
 if "last_uploaded_name" not in st.session_state:
     st.session_state.last_uploaded_name = None
+if "toast_msg" not in st.session_state:
+    st.session_state.toast_msg = None
+
+if st.session_state.toast_msg:
+    st.toast(st.session_state.toast_msg, icon="✅")
+    st.session_state.toast_msg = None
 
 st.title("ServiceGate ⚡")
 st.markdown(
@@ -170,6 +176,7 @@ with tab_edit:
         st.write("")
         if st.button("Remove City", type="secondary", use_container_width=True, disabled=(len(city_options) == 0)):
             st.session_state.cities_df = valid_df[valid_df["city"] != city_to_remove].reset_index(drop=True)
+            st.session_state.toast_msg = f"Removed **{city_to_remove}** from the city list."
             st.rerun()
     with dcol3:
         st.write("")
@@ -177,6 +184,7 @@ with tab_edit:
         if st.button("Reset Sample Data", use_container_width=True):
             st.session_state.cities_df = load_sample_data()
             st.session_state.last_uploaded_name = None
+            st.session_state.toast_msg = "Reset to the default 6 sample cities."
             st.rerun()
 
 working_df = st.session_state.cities_df.copy()
@@ -362,6 +370,39 @@ with tab_whatif:
         st.write(f"**Gate:** {badge_map.get(after_row['gate_status'], after_row['gate_status'])}")
         st.write(f"**Fleet / Centre:** {int(after_row['fleet_per_centre'])}")
         st.write(f"**Avg TAT:** {after_row['avg_tat_days']} days")
+
+    # Explicit explanation callout for the simulated gate outcome
+    after_score = float(after_row["service_debt_score"])
+    after_tat = float(after_row["avg_tat_days"])
+    after_gate = after_row["gate_status"]
+
+    if after_gate.startswith("RED"):
+        reasons = []
+        if after_score >= 60:
+            reasons.append(f"Service-Debt Score ({after_score:.1f}) is still **≥ 60**")
+        if after_tat > amber_tat_limit:
+            tat_gap = after_tat - amber_tat_limit
+            reasons.append(
+                f"Avg TAT ({after_tat:.1f}d) exceeds your **{amber_tat_limit:.1f}d** Amber limit — "
+                f"cut TAT by at least **{tat_gap:.1f} more day(s)**"
+            )
+        st.warning(f"**Still RED:** " + " and ".join(reasons) + " to flip to **AMBER**.")
+    elif after_gate.startswith("AMBER"):
+        reasons = []
+        if after_score >= 35:
+            reasons.append(f"Service-Debt Score ({after_score:.1f}) is still **≥ 35**")
+        if after_tat > green_tat_limit:
+            tat_gap = after_tat - green_tat_limit
+            reasons.append(
+                f"Avg TAT ({after_tat:.1f}d) exceeds your **{green_tat_limit:.1f}d** Green limit — "
+                f"cut TAT by at least **{tat_gap:.1f} more day(s)**"
+            )
+        st.info(f"**In AMBER:** " + " and ".join(reasons) + " to flip to **GREEN**.")
+    else:
+        st.success(
+            f"**Flipped to GREEN!** Service-Debt Score ({after_score:.1f} < 35) and "
+            f"Avg TAT ({after_tat:.1f}d ≤ {green_tat_limit:.1f}d) both clear your scaling gate."
+        )
 
 # ---------------- TAB 4: HOW IT WORKS ----------------
 with tab_guide:
