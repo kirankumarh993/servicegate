@@ -1,4 +1,4 @@
-"""ServiceGate: User-Friendly EV Service-Readiness Gate Scorecard."""
+"""ServiceGate: User-Friendly EV Service-Readiness Gate Scorecard (v2)."""
 
 import pandas as pd
 import plotly.express as px
@@ -9,14 +9,25 @@ from src.scoring import compute_city_scores
 
 st.set_page_config(page_title="ServiceGate", page_icon="⚡", layout="wide")
 
-# Header & quick intro
+# Initialize session state for smooth editing, deletion, and presets
+if "max_fleet" not in st.session_state:
+    st.session_state.max_fleet = 1000
+if "green_tat" not in st.session_state:
+    st.session_state.green_tat = 2.5
+if "amber_tat" not in st.session_state:
+    st.session_state.amber_tat = 5.0
+if "cities_df" not in st.session_state:
+    st.session_state.cities_df = load_sample_data()
+if "last_uploaded_name" not in st.session_state:
+    st.session_state.last_uploaded_name = None
+
 st.title("ServiceGate ⚡")
 st.markdown(
     "**Check whether a city's repair network can handle more EV deliveries — in 30 seconds.**  \n"
-    "No setup required: explore the sample cities, tweak any number right in the table, or upload your own CSV."
+    "No setup required: explore the sample cities, add or remove rows live, or upload your own CSV."
 )
 
-# Sidebar controls with plain-English tooltips
+# Sidebar controls with policy presets & tooltips
 with st.sidebar:
     st.header("1. Upload Your Data (Optional)")
     uploaded_file = st.file_uploader(
@@ -36,69 +47,93 @@ with st.sidebar:
     )
 
     st.divider()
-    st.header("2. Adjust Gate Rules")
+    st.header("2. Quick Policy Presets")
+    p1, p2, p3 = st.columns(3)
+    if p1.button("Balanced", use_container_width=True, help="Default operating guardrails"):
+        st.session_state.max_fleet = 1000
+        st.session_state.green_tat = 2.5
+        st.session_state.amber_tat = 5.0
+    if p2.button("Growth", use_container_width=True, help="Looser limits for faster expansion"):
+        st.session_state.max_fleet = 1250
+        st.session_state.green_tat = 3.5
+        st.session_state.amber_tat = 6.5
+    if p3.button("Strict", use_container_width=True, help="Service-first protection"):
+        st.session_state.max_fleet = 800
+        st.session_state.green_tat = 2.0
+        st.session_state.amber_tat = 4.0
+
+    st.divider()
+    st.header("3. Adjust Gate Rules")
     max_fleet_per_centre = st.slider(
         "Max healthy vehicles per centre",
         min_value=500,
         max_value=1500,
-        value=1000,
         step=50,
+        key="max_fleet",
         help="Target upper limit of active vehicles supported by one service centre.",
     )
     green_tat_limit = st.slider(
         "Green TAT limit (days)",
         min_value=1.0,
         max_value=4.0,
-        value=2.5,
         step=0.5,
+        key="green_tat",
         help="Cities with average repair turnaround at or below this are eligible to scale.",
     )
     amber_tat_limit = st.slider(
         "Amber TAT limit (days)",
         min_value=3.0,
         max_value=8.0,
-        value=5.0,
         step=0.5,
+        key="amber_tat",
         help="Cities above this turnaround time are automatically flagged RED.",
     )
 
-# Load initial data
+# Handle CSV upload cleanly
 if uploaded_file is not None:
-    try:
-        base_df = pd.read_csv(uploaded_file)
-    except Exception:
-        st.error("Could not read that file. Please upload a valid UTF-8 CSV file.")
-        st.stop()
+    if st.session_state.last_uploaded_name != uploaded_file.name:
+        try:
+            uploaded_df = pd.read_csv(uploaded_file)
+        except Exception:
+            st.error("Could not read that file. Please upload a valid UTF-8 CSV file.")
+            st.stop()
 
-    is_valid, missing = validate_csv(base_df)
-    if not is_valid:
-        st.error(
-            f"Missing required column(s): **{', '.join(missing)}**. "
-            "Download the Sample CSV Template in the sidebar to match the format."
-        )
-        st.stop()
+        is_valid, missing = validate_csv(uploaded_df)
+        if not is_valid:
+            st.error(
+                f"Missing required column(s): **{', '.join(missing)}**. "
+                "Download the Sample CSV Template in the sidebar to match the format."
+            )
+            st.stop()
+
+        st.session_state.cities_df = uploaded_df[REQUIRED_COLUMNS].dropna(subset=["city"]).reset_index(drop=True)
+        st.session_state.last_uploaded_name = uploaded_file.name
     data_source_label = f"Uploaded file: {uploaded_file.name}"
 else:
-    base_df = load_sample_data()
+    if st.session_state.last_uploaded_name is not None:
+        st.session_state.cities_df = load_sample_data()
+        st.session_state.last_uploaded_name = None
     data_source_label = "Sample dataset (editable in the 'Edit / Add Cities' tab)"
 
-# Clean, guided tabs for any user
-tab_dashboard, tab_edit, tab_guide = st.tabs(
-    ["Dashboard & Actions", "Edit / Add Cities", "How It Works"]
+# Clean, guided tabs
+tab_dashboard, tab_edit, tab_whatif, tab_guide = st.tabs(
+    ["Dashboard & Actions", "Edit / Add Cities", "What-If Simulator", "How It Works"]
 )
 
-# Let users edit or add rows directly in the UI
+# ---------------- TAB 2: EDIT / ADD / DELETE CITIES ----------------
 with tab_edit:
     st.subheader("Edit City Data Live")
     st.caption(
-        "Double-click any cell to change numbers, or click **+** at the bottom to add a new city. "
-        "The Dashboard updates automatically."
+        "Double-click any cell to change numbers, or click **+** to add a city. "
+        "Any blank rows are automatically ignored in the Dashboard."
     )
+
     edited_df = st.data_editor(
-        base_df,
+        st.session_state.cities_df,
         num_rows="dynamic",
         use_container_width=True,
         hide_index=True,
+        key="city_editor",
         column_config={
             "city": st.column_config.TextColumn("City", required=True),
             "active_fleet": st.column_config.NumberColumn("Active Vehicles", min_value=0, step=500),
@@ -108,14 +143,49 @@ with tab_edit:
         },
     )
 
-# Clean empty rows if a user adds a blank row in the editor
-working_df = edited_df.dropna(subset=["city"]).copy()
+    # Save valid edits back to session state
+    cleaned_df = edited_df.copy()
+    cleaned_df["city"] = cleaned_df["city"].astype(str).str.strip()
+    valid_df = cleaned_df[
+        (cleaned_df["city"] != "")
+        & (cleaned_df["city"].str.lower() != "none")
+        & (cleaned_df["city"].str.lower() != "nan")
+    ].dropna(subset=["active_fleet", "service_centres", "avg_tat_days", "parts_pendency_pct"]).reset_index(drop=True)
+
+    st.session_state.cities_df = valid_df
+
+    st.divider()
+    st.subheader("Remove a City or Clean Blank Rows")
+    dcol1, dcol2, dcol3 = st.columns([2, 1, 1])
+
+    with dcol1:
+        city_options = valid_df["city"].tolist()
+        city_to_remove = st.selectbox(
+            "Select a city to delete",
+            options=city_options if city_options else ["No cities available"],
+            disabled=(len(city_options) == 0),
+        )
+    with dcol2:
+        st.write("")
+        st.write("")
+        if st.button("Remove City", type="secondary", use_container_width=True, disabled=(len(city_options) == 0)):
+            st.session_state.cities_df = valid_df[valid_df["city"] != city_to_remove].reset_index(drop=True)
+            st.rerun()
+    with dcol3:
+        st.write("")
+        st.write("")
+        if st.button("Reset Sample Data", use_container_width=True):
+            st.session_state.cities_df = load_sample_data()
+            st.session_state.last_uploaded_name = None
+            st.rerun()
+
+working_df = st.session_state.cities_df.copy()
 if working_df.empty:
     with tab_dashboard:
         st.warning("Add at least one city in the **Edit / Add Cities** tab to view scores.")
     st.stop()
 
-# Compute scores
+# Score cities
 results = compute_city_scores(
     working_df,
     max_fleet_per_centre=max_fleet_per_centre,
@@ -123,91 +193,177 @@ results = compute_city_scores(
     amber_tat_limit=amber_tat_limit,
 )
 
-# Main dashboard tab
+# Add readable status badges
+badge_map = {
+    "GREEN — Scale": "🟢 GREEN — Scale",
+    "AMBER — Hold & Expand Service": "🟡 AMBER — Hold & Expand Service",
+    "RED — Pause Expansion": "🔴 RED — Pause Expansion",
+}
+results["gate_badge"] = results["gate_status"].map(badge_map).fillna(results["gate_status"])
+
+# ---------------- TAB 1: DASHBOARD & ACTIONS ----------------
 with tab_dashboard:
     st.caption(f"Currently showing: **{data_source_label}**")
 
-    # Summary KPIs
+    green_count = int(results["gate_status"].str.startswith("GREEN").sum())
+    amber_count = int(results["gate_status"].str.startswith("AMBER").sum())
+    red_count = int(results["gate_status"].str.startswith("RED").sum())
+
+    # Executive summary banner
+    st.info(
+        f"**Executive Summary:** **{red_count} of {len(results)}** cities are in **RED (high Service Debt)**, "
+        f"**{amber_count}** in **AMBER**, and **{green_count}** in **GREEN (safe to scale)**. "
+        "Check the full-width **Recommended Actions** table below for exact next steps."
+    )
+
+    # KPI metrics
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Cities Evaluated", len(results))
-    c2.metric("GREEN — Scale", int(results["gate_status"].str.startswith("GREEN").sum()))
-    c3.metric("AMBER — Hold", int(results["gate_status"].str.startswith("AMBER").sum()))
-    c4.metric("RED — Pause", int(results["gate_status"].str.startswith("RED").sum()))
+    c2.metric("🟢 GREEN — Scale", green_count)
+    c3.metric("🟡 AMBER — Hold", amber_count)
+    c4.metric("🔴 RED — Pause", red_count)
 
     st.divider()
 
-    # Optional status filter for quick scanning
-    filter_choice = st.segmented_control(
-        "Filter cities by gate status",
-        options=["All", "GREEN", "AMBER", "RED"],
-        default="All",
-    )
+    # Filter & search controls
+    fcol1, fcol2 = st.columns([1.2, 1])
+    with fcol1:
+        filter_choice = st.segmented_control(
+            "Filter cities by gate status",
+            options=["All", "GREEN", "AMBER", "RED"],
+            default="All",
+        )
+    with fcol2:
+        search_query = st.text_input("Search city", placeholder="Type a city name (e.g., Pune)")
+
+    filtered_results = results.copy()
     if filter_choice and filter_choice != "All":
-        filtered_results = results[results["gate_status"].str.startswith(filter_choice)]
-    else:
-        filtered_results = results
+        filtered_results = filtered_results[filtered_results["gate_status"].str.startswith(filter_choice)]
+    if search_query.strip():
+        filtered_results = filtered_results[
+            filtered_results["city"].str.contains(search_query.strip(), case=False, na=False)
+        ]
 
-    left, right = st.columns([1.15, 1])
-
-    with left:
-        st.subheader("Risk Map: Fleet Load vs. Repair TAT")
-        color_map = {
-            "GREEN — Scale": "#16a34a",
-            "AMBER — Hold & Expand Service": "#d97706",
-            "RED — Pause Expansion": "#dc2626",
-        }
+    # Full-width Risk Map with direct city labels
+    st.subheader("Risk Map: Fleet Load vs. Repair TAT")
+    color_map = {
+        "🟢 GREEN — Scale": "#16a34a",
+        "🟡 AMBER — Hold & Expand Service": "#d97706",
+        "🔴 RED — Pause Expansion": "#dc2626",
+    }
+    if not filtered_results.empty:
         fig = px.scatter(
             filtered_results,
             x="fleet_per_centre",
             y="avg_tat_days",
             size="service_debt_score",
-            color="gate_status",
+            color="gate_badge",
+            text="city",
             hover_name="city",
             color_discrete_map=color_map,
             labels={
                 "fleet_per_centre": "Vehicles per Service Centre",
                 "avg_tat_days": "Avg Repair TAT (Days)",
-                "gate_status": "Gate Status",
+                "gate_badge": "Gate Status",
             },
         )
-        fig.add_vline(x=max_fleet_per_centre, line_dash="dash", line_color="gray")
-        fig.update_layout(margin=dict(l=10, r=10, t=20, b=10))
-        st.plotly_chart(fig, use_container_width=True)
-
-    with right:
-        st.subheader("Recommended Actions")
-        display_cols = [
-            "city",
-            "service_debt_score",
-            "gate_status",
-            "fleet_per_centre",
-            "avg_tat_days",
-            "recommended_action",
-        ]
-        st.dataframe(
-            filtered_results[display_cols].rename(
-                columns={
-                    "city": "City",
-                    "service_debt_score": "Debt Score",
-                    "gate_status": "Gate",
-                    "fleet_per_centre": "Fleet / Centre",
-                    "avg_tat_days": "Avg TAT (d)",
-                    "recommended_action": "Next Action",
-                }
-            ),
-            use_container_width=True,
-            hide_index=True,
+        fig.update_traces(textposition="top center", textfont=dict(size=12))
+        fig.add_vline(
+            x=max_fleet_per_centre,
+            line_dash="dash",
+            line_color="gray",
+            annotation_text=f"Target: {max_fleet_per_centre}/centre",
+            annotation_position="top left",
         )
+        fig.update_layout(margin=dict(l=10, r=10, t=25, b=10), height=420)
+        st.plotly_chart(fig, use_container_width=True)
+    else:
+        st.warning("No cities match your current filter/search.")
+
+    # Full-width Recommended Actions table (no clipped text!)
+    st.subheader("Recommended Actions")
+    display_cols = [
+        "city",
+        "service_debt_score",
+        "gate_badge",
+        "fleet_per_centre",
+        "avg_tat_days",
+        "parts_pendency_pct",
+        "recommended_action",
+    ]
+    st.dataframe(
+        filtered_results[display_cols].rename(
+            columns={
+                "city": "City",
+                "service_debt_score": "Debt Score",
+                "gate_badge": "Gate Status",
+                "fleet_per_centre": "Fleet / Centre",
+                "avg_tat_days": "Avg TAT (d)",
+                "parts_pendency_pct": "Parts Pendency (%)",
+                "recommended_action": "Next Action",
+            }
+        ),
+        use_container_width=True,
+        hide_index=True,
+        column_config={
+            "Next Action": st.column_config.TextColumn("Next Action", width="large"),
+            "Gate Status": st.column_config.TextColumn("Gate Status", width="medium"),
+        },
+    )
 
     st.download_button(
         label="Download Scored Report (CSV)",
-        data=results.to_csv(index=False).encode("utf-8"),
+        data=results.drop(columns=["gate_badge"]).to_csv(index=False).encode("utf-8"),
         file_name="servicegate_scored_cities.csv",
         mime="text/csv",
         type="primary",
     )
 
-# Simple explanation tab
+# ---------------- TAB 3: WHAT-IF SIMULATOR ----------------
+with tab_whatif:
+    st.subheader("What-If Capacity Simulator")
+    st.caption("Pick any city and test how adding service centres or improving TAT changes its Gate Status.")
+
+    sim_city = st.selectbox("Choose a city to simulate", options=results["city"].tolist())
+    row = working_df[working_df["city"] == sim_city].iloc[0]
+
+    sc1, sc2, sc3 = st.columns(3)
+    extra_centres = sc1.slider("Add new service centres", 0, 20, 4)
+    tat_improvement = sc2.slider("Reduce Avg TAT by (days)", 0.0, float(row["avg_tat_days"]), min(2.0, float(row["avg_tat_days"])), step=0.5)
+    parts_improvement = sc3.slider("Cut parts pendency by (%)", 0, int(row["parts_pendency_pct"]), min(10, int(row["parts_pendency_pct"])), step=1)
+
+    sim_df = pd.DataFrame([{
+        "city": sim_city,
+        "active_fleet": row["active_fleet"],
+        "service_centres": max(1, int(row["service_centres"]) + extra_centres),
+        "avg_tat_days": max(0.5, float(row["avg_tat_days"]) - tat_improvement),
+        "parts_pendency_pct": max(0, int(row["parts_pendency_pct"]) - parts_improvement),
+    }])
+
+    before_row = results[results["city"] == sim_city].iloc[0]
+    after_row = compute_city_scores(
+        sim_df,
+        max_fleet_per_centre=max_fleet_per_centre,
+        green_tat_limit=green_tat_limit,
+        amber_tat_limit=amber_tat_limit,
+    ).iloc[0]
+
+    b_col, a_col = st.columns(2)
+    with b_col:
+        st.markdown("### Before")
+        st.metric("Service-Debt Score", f"{before_row['service_debt_score']}")
+        st.write(f"**Gate:** {badge_map.get(before_row['gate_status'], before_row['gate_status'])}")
+        st.write(f"**Fleet / Centre:** {int(before_row['fleet_per_centre'])}")
+        st.write(f"**Avg TAT:** {before_row['avg_tat_days']} days")
+    with a_col:
+        st.markdown("### After Simulated Fix")
+        delta = round(float(after_row["service_debt_score"]) - float(before_row["service_debt_score"]), 1)
+        st.metric("Service-Debt Score", f"{after_row['service_debt_score']}", delta=f"{delta}", delta_color="inverse")
+        st.write(f"**Gate:** {badge_map.get(after_row['gate_status'], after_row['gate_status'])}")
+        st.write(f"**Fleet / Centre:** {int(after_row['fleet_per_centre'])}")
+        st.write(f"**Avg TAT:** {after_row['avg_tat_days']} days")
+
+# ---------------- TAB 4: HOW IT WORKS ----------------
 with tab_guide:
     st.subheader("How ServiceGate Scores a City")
     st.markdown(
@@ -219,9 +375,12 @@ with tab_guide:
         - **25% Parts Pendency:** Percentage of repair tickets waiting on spare parts.
 
         **Gate Rules**
-        - **GREEN — Scale:** Score `< 35` *and* TAT ≤ your Green limit. Safe to expand marketing and dealers.
-        - **AMBER — Hold & Expand Service:** Score `< 60` *and* TAT ≤ your Amber limit. Add workshop capacity before ramping sales.
-        - **RED — Pause Expansion:** Score `≥ 60` *or* TAT exceeds your Amber limit. Fix repair bottlenecks first.
+        - **🟢 GREEN — Scale:** Score `< 35` *and* TAT ≤ your Green limit. Safe to expand marketing and dealers.
+        - **🟡 AMBER — Hold & Expand Service:** Score `< 60` *and* TAT ≤ your Amber limit. Add workshop capacity before ramping sales.
+        - **🔴 RED — Pause Expansion:** Score `≥ 60` *or* TAT exceeds your Amber limit. Fix repair bottlenecks first.
+
+        **Future v2 Enterprise Roadmap**
+        - Role-based access control (Analyst draft vs. TL/Manager approval queue / Maker-Checker workflow), anomaly validation, and database-backed audit logs.
         """
     )
     st.caption(f"Expected CSV columns: `{', '.join(REQUIRED_COLUMNS)}`")
