@@ -1,4 +1,4 @@
-"""ServiceGate: User-Friendly EV Service-Readiness Gate Scorecard (v2)."""
+"""ServiceGate: EV Service-Readiness Gate Scorecard (v3 Polished UI)."""
 
 import pandas as pd
 import plotly.express as px
@@ -8,6 +8,83 @@ from src.data import REQUIRED_COLUMNS, load_sample_data, validate_csv
 from src.scoring import compute_city_scores
 
 st.set_page_config(page_title="ServiceGate", page_icon="⚡", layout="wide")
+
+# Custom SaaS-style CSS for crisp cards, header banner, and hierarchy
+st.markdown(
+    """
+    <style>
+    .block-container {
+        padding-top: 1.5rem;
+        padding-bottom: 2.5rem;
+    }
+    .sg-hero {
+        background: linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #312e81 100%);
+        color: #ffffff;
+        padding: 1.6rem 2rem;
+        border-radius: 14px;
+        margin-bottom: 1.25rem;
+        box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+    }
+    .sg-badge {
+        display: inline-block;
+        background: rgba(255, 255, 255, 0.14);
+        border: 1px solid rgba(255, 255, 255, 0.25);
+        color: #e0e7ff;
+        font-size: 0.72rem;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        padding: 0.25rem 0.65rem;
+        border-radius: 999px;
+        margin-bottom: 0.65rem;
+    }
+    .sg-hero h1 {
+        color: #ffffff;
+        font-size: 2rem;
+        font-weight: 700;
+        margin: 0 0 0.35rem 0;
+        line-height: 1.2;
+    }
+    .sg-hero p {
+        color: #cbd5e1;
+        font-size: 0.98rem;
+        margin: 0;
+    }
+    .sg-kpi {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 1rem 1.15rem;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+        margin-bottom: 0.75rem;
+    }
+    .sg-kpi-total { border-top: 4px solid #4f46e5; }
+    .sg-kpi-green { border-top: 4px solid #16a34a; }
+    .sg-kpi-amber { border-top: 4px solid #d97706; }
+    .sg-kpi-red   { border-top: 4px solid #dc2626; }
+    .sg-kpi-label {
+        font-size: 0.78rem;
+        font-weight: 600;
+        color: #64748b;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        margin-bottom: 0.25rem;
+    }
+    .sg-kpi-value {
+        font-size: 2rem;
+        font-weight: 700;
+        color: #0f172a;
+        line-height: 1.1;
+    }
+    .sg-kpi-sub {
+        font-size: 0.78rem;
+        color: #64748b;
+        margin-top: 0.25rem;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
 # Initialize session state for smooth editing, deletion, and presets
 if "max_fleet" not in st.session_state:
@@ -27,10 +104,16 @@ if st.session_state.toast_msg:
     st.toast(st.session_state.toast_msg, icon="✅")
     st.session_state.toast_msg = None
 
-st.title("ServiceGate ⚡")
+# Hero Header Banner
 st.markdown(
-    "**Check whether a city's repair network can handle more EV deliveries — in 30 seconds.**  \n"
-    "No setup required: explore the sample cities, add or remove rows live, or upload your own CSV."
+    """
+    <div class="sg-hero">
+        <span class="sg-badge">Open-Source EV Ops Tool</span>
+        <h1>ServiceGate ⚡</h1>
+        <p>Check whether a city's repair network can handle more EV deliveries — in 30 seconds. Explore sample cities, edit live, or upload your own CSV.</p>
+    </div>
+    """,
+    unsafe_allow_html=True,
 )
 
 # Sidebar controls with policy presets & tooltips
@@ -149,7 +232,6 @@ with tab_edit:
         },
     )
 
-    # Save valid edits back to session state
     cleaned_df = edited_df.copy()
     cleaned_df["city"] = cleaned_df["city"].astype(str).str.strip()
     valid_df = cleaned_df[
@@ -201,7 +283,6 @@ results = compute_city_scores(
     amber_tat_limit=amber_tat_limit,
 )
 
-# Add readable status badges
 badge_map = {
     "GREEN — Scale": "🟢 GREEN — Scale",
     "AMBER — Hold & Expand Service": "🟡 AMBER — Hold & Expand Service",
@@ -213,25 +294,59 @@ results["gate_badge"] = results["gate_status"].map(badge_map).fillna(results["ga
 with tab_dashboard:
     st.caption(f"Currently showing: **{data_source_label}**")
 
+    total_count = len(results)
     green_count = int(results["gate_status"].str.startswith("GREEN").sum())
     amber_count = int(results["gate_status"].str.startswith("AMBER").sum())
     red_count = int(results["gate_status"].str.startswith("RED").sum())
 
-    # Executive summary banner
+    # Styled KPI Cards
+    c1, c2, c3, c4 = st.columns(4)
+    c1.markdown(
+        f"""
+        <div class="sg-kpi sg-kpi-total">
+            <div class="sg-kpi-label">Cities Evaluated</div>
+            <div class="sg-kpi-value">{total_count}</div>
+            <div class="sg-kpi-sub">Active portfolio</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    c2.markdown(
+        f"""
+        <div class="sg-kpi sg-kpi-green">
+            <div class="sg-kpi-label">🟢 GREEN — Scale</div>
+            <div class="sg-kpi-value">{green_count}</div>
+            <div class="sg-kpi-sub">Safe to expand</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    c3.markdown(
+        f"""
+        <div class="sg-kpi sg-kpi-amber">
+            <div class="sg-kpi-label">🟡 AMBER — Hold</div>
+            <div class="sg-kpi-value">{amber_count}</div>
+            <div class="sg-kpi-sub">Add workshop capacity</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    c4.markdown(
+        f"""
+        <div class="sg-kpi sg-kpi-red">
+            <div class="sg-kpi-label">🔴 RED — Pause</div>
+            <div class="sg-kpi-value">{red_count}</div>
+            <div class="sg-kpi-sub">Fix bottlenecks first</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
     st.info(
-        f"**Executive Summary:** **{red_count} of {len(results)}** cities are in **RED (high Service Debt)**, "
+        f"**Executive Summary:** **{red_count} of {total_count}** cities are in **RED (high Service Debt)**, "
         f"**{amber_count}** in **AMBER**, and **{green_count}** in **GREEN (safe to scale)**. "
         "Check the full-width **Recommended Actions** table below for exact next steps."
     )
-
-    # KPI metrics
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Cities Evaluated", len(results))
-    c2.metric("🟢 GREEN — Scale", green_count)
-    c3.metric("🟡 AMBER — Hold", amber_count)
-    c4.metric("🔴 RED — Pause", red_count)
-
-    st.divider()
 
     # Filter & search controls
     fcol1, fcol2 = st.columns([1.2, 1])
@@ -252,14 +367,68 @@ with tab_dashboard:
             filtered_results["city"].str.contains(search_query.strip(), case=False, na=False)
         ]
 
-    # Full-width Risk Map with direct city labels
-    st.subheader("Risk Map: Fleet Load vs. Repair TAT")
     color_map = {
         "🟢 GREEN — Scale": "#16a34a",
         "🟡 AMBER — Hold & Expand Service": "#d97706",
         "🔴 RED — Pause Expansion": "#dc2626",
     }
+
     if not filtered_results.empty:
+        # Secondary side-by-side charts for immediate visual density
+        ch1, ch2 = st.columns([1.5, 1])
+        with ch1:
+            st.subheader("Service-Debt Score by City (Worst → Best)")
+            bar_df = filtered_results.sort_values("service_debt_score", ascending=True)
+            bar_fig = px.bar(
+                bar_df,
+                x="service_debt_score",
+                y="city",
+                orientation="h",
+                color="gate_badge",
+                text="service_debt_score",
+                color_discrete_map=color_map,
+                labels={
+                    "service_debt_score": "Service-Debt Score (0–100)",
+                    "city": "",
+                    "gate_badge": "Gate Status",
+                },
+            )
+            bar_fig.update_traces(textposition="outside")
+            bar_fig.update_layout(
+                showlegend=False,
+                margin=dict(l=10, r=25, t=10, b=10),
+                height=310,
+                plot_bgcolor="#ffffff",
+                paper_bgcolor="#ffffff",
+                xaxis=dict(range=[0, 105]),
+            )
+            st.plotly_chart(bar_fig, use_container_width=True)
+
+        with ch2:
+            st.subheader("Portfolio Gate Split")
+            pie_df = (
+                filtered_results.groupby("gate_badge", as_index=False)
+                .size()
+                .rename(columns={"size": "count"})
+            )
+            donut_fig = px.pie(
+                pie_df,
+                names="gate_badge",
+                values="count",
+                hole=0.58,
+                color="gate_badge",
+                color_discrete_map=color_map,
+            )
+            donut_fig.update_layout(
+                margin=dict(l=10, r=10, t=10, b=10),
+                height=310,
+                paper_bgcolor="#ffffff",
+                legend=dict(orientation="h", yanchor="bottom", y=-0.2, xanchor="center", x=0.5),
+            )
+            st.plotly_chart(donut_fig, use_container_width=True)
+
+        # Full-width Risk Map
+        st.subheader("Risk Map: Fleet Load vs. Repair TAT")
         fig = px.scatter(
             filtered_results,
             x="fleet_per_centre",
@@ -279,16 +448,21 @@ with tab_dashboard:
         fig.add_vline(
             x=max_fleet_per_centre,
             line_dash="dash",
-            line_color="gray",
+            line_color="#64748b",
             annotation_text=f"Target: {max_fleet_per_centre}/centre",
             annotation_position="top left",
         )
-        fig.update_layout(margin=dict(l=10, r=10, t=25, b=10), height=420)
+        fig.update_layout(
+            margin=dict(l=10, r=10, t=25, b=10),
+            height=380,
+            plot_bgcolor="#ffffff",
+            paper_bgcolor="#ffffff",
+        )
         st.plotly_chart(fig, use_container_width=True)
     else:
         st.warning("No cities match your current filter/search.")
 
-    # Full-width Recommended Actions table (no clipped text!)
+    # Full-width Recommended Actions table
     st.subheader("Recommended Actions")
     display_cols = [
         "city",
@@ -337,8 +511,20 @@ with tab_whatif:
 
     sc1, sc2, sc3 = st.columns(3)
     extra_centres = sc1.slider("Add new service centres", 0, 20, 4)
-    tat_improvement = sc2.slider("Reduce Avg TAT by (days)", 0.0, float(row["avg_tat_days"]), min(2.0, float(row["avg_tat_days"])), step=0.5)
-    parts_improvement = sc3.slider("Cut parts pendency by (%)", 0, int(row["parts_pendency_pct"]), min(10, int(row["parts_pendency_pct"])), step=1)
+    tat_improvement = sc2.slider(
+        "Reduce Avg TAT by (days)",
+        0.0,
+        float(row["avg_tat_days"]),
+        min(2.0, float(row["avg_tat_days"])),
+        step=0.5,
+    )
+    parts_improvement = sc3.slider(
+        "Cut parts pendency by (%)",
+        0,
+        int(row["parts_pendency_pct"]),
+        min(10, int(row["parts_pendency_pct"])),
+        step=1,
+    )
 
     sim_df = pd.DataFrame([{
         "city": sim_city,
@@ -371,7 +557,6 @@ with tab_whatif:
         st.write(f"**Fleet / Centre:** {int(after_row['fleet_per_centre'])}")
         st.write(f"**Avg TAT:** {after_row['avg_tat_days']} days")
 
-    # Explicit explanation callout for the simulated gate outcome
     after_score = float(after_row["service_debt_score"])
     after_tat = float(after_row["avg_tat_days"])
     after_gate = after_row["gate_status"]
