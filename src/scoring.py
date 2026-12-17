@@ -37,8 +37,12 @@ def compute_city_scores(
         if row["gate_status"].startswith("GREEN"):
             return "Safe to increase marketing and dealer allocation."
         if gap > 0:
-            return f"Add ~{gap} service centre(s) and cut parts pendency below 15%."
-        return "Stabilize workshop TAT and spare-parts supply before scaling."
+            if row["parts_pendency_pct"] >= 15:
+                return f"Add ~{gap} service centre(s) and cut parts pendency below 15%."
+            return f"Add ~{gap} service centre(s) and bring repair TAT down."
+        if row["parts_pendency_pct"] >= 15:
+            return "Stabilize workshop TAT and spare-parts supply before scaling."
+        return "Stabilize workshop TAT before scaling."
 
     scored["gate_status"] = scored.apply(assign_gate, axis=1)
     scored["recommended_action"] = scored.apply(recommend_action, axis=1)

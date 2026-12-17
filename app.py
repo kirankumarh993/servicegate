@@ -1,4 +1,4 @@
-"""ServiceGate: EV Service-Readiness Gate Scorecard (v3 Polished UI)."""
+"""ServiceGate: EV Service-Readiness Gate Scorecard (v3 Final)."""
 
 import pandas as pd
 import plotly.express as px
@@ -7,9 +7,46 @@ import streamlit as st
 from src.data import REQUIRED_COLUMNS, load_sample_data, validate_csv
 from src.scoring import compute_city_scores
 
+NUMERIC_COLUMNS = [
+    "active_fleet",
+    "service_centres",
+    "avg_tat_days",
+    "parts_pendency_pct",
+]
+
+
+def clean_and_validate_uploaded_df(raw_df: pd.DataFrame) -> tuple[pd.DataFrame | None, str | None]:
+    """Validate uploaded CSV values so strings, blanks, negatives, or 0 centres fail cleanly."""
+    df = raw_df[REQUIRED_COLUMNS].copy()
+    df["city"] = df["city"].where(df["city"].notna(), "").astype(str).str.strip()
+    df = df[
+        (df["city"] != "") & (~df["city"].str.lower().isin(["nan", "none"]))
+    ].reset_index(drop=True)
+    if df.empty:
+        return None, "The uploaded CSV has no valid city rows."
+
+    for col in NUMERIC_COLUMNS:
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+        if df[col].isna().any():
+            return None, f"Column **{col}** contains blank or non-numeric values. Please fix them and re-upload."
+
+    if (df["active_fleet"] < 0).any():
+        return None, "Column **active_fleet** cannot contain negative values."
+    if (df["service_centres"] < 1).any():
+        return None, "Column **service_centres** must be at least **1** for every city."
+    if (df["avg_tat_days"] < 0).any():
+        return None, "Column **avg_tat_days** cannot contain negative values."
+    if ((df["parts_pendency_pct"] < 0) | (df["parts_pendency_pct"] > 100)).any():
+        return None, "Column **parts_pendency_pct** must be between **0** and **100**."
+
+    df["active_fleet"] = df["active_fleet"].round().astype(int)
+    df["service_centres"] = df["service_centres"].round().astype(int)
+    return df, None
+
+
 st.set_page_config(page_title="ServiceGate", page_icon="⚡", layout="wide")
 
-# Custom SaaS-style CSS for crisp cards, header banner, and hierarchy
+# Custom SaaS-style CSS for crisp cards, header banner, chart frames, and hierarchy
 st.markdown(
     """
     <style>
@@ -81,12 +118,19 @@ st.markdown(
         color: #64748b;
         margin-top: 0.25rem;
     }
+    [data-testid="stPlotlyChart"] {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 0.5rem 0.5rem 0.25rem 0.5rem;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+    }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
-# Initialize session state for smooth editing, deletion, and presets
+# Initialize session state for smooth editing, deletion, presets, and clean CSV resets
 if "max_fleet" not in st.session_state:
     st.session_state.max_fleet = 1000
 if "green_tat" not in st.session_state:
@@ -97,6 +141,8 @@ if "cities_df" not in st.session_state:
     st.session_state.cities_df = load_sample_data()
 if "last_uploaded_name" not in st.session_state:
     st.session_state.last_uploaded_name = None
+if "uploader_key" not in st.session_state:
+    st.session_state.uploader_key = 0
 if "toast_msg" not in st.session_state:
     st.session_state.toast_msg = None
 
@@ -122,6 +168,7 @@ with st.sidebar:
     uploaded_file = st.file_uploader(
         "Upload a city-level CSV",
         type=["csv"],
+        key=f"csv_uploader_{st.session_state.uploader_key}",
         help="Include columns: city, active_fleet, service_centres, avg_tat_days, parts_pendency_pct",
     )
 
@@ -152,6 +199,14 @@ with st.sidebar:
 
     st.divider()
     st.header("3. Adjust Gate Rules")
+    # Enforce Amber > Green BEFORE sliders render so the slider thumb and math stay in sync
+    tat_adjusted_msg = None
+    if st.session_state.amber_tat <= st.session_state.green_tat:
+        st.session_state.amber_tat = min(8.0, st.session_state.green_tat + 0.5)
+        tat_adjusted_msg = (
+            f"Adjusted Amber limit to **{st.session_state.amber_tat:.1f}d** (must exceed Green limit)."
+        )
+
     max_fleet_per_centre = st.slider(
         "Max healthy vehicles per centre",
         min_value=500,
@@ -176,6 +231,8 @@ with st.sidebar:
         key="amber_tat",
         help="Cities above this turnaround time are automatically flagged RED.",
     )
+    if tat_adjusted_msg:
+        st.caption(tat_adjusted_msg)
 
 # Handle CSV upload cleanly
 if uploaded_file is not None:
@@ -194,7 +251,12 @@ if uploaded_file is not None:
             )
             st.stop()
 
-        st.session_state.cities_df = uploaded_df[REQUIRED_COLUMNS].dropna(subset=["city"]).reset_index(drop=True)
+        cleaned_upload, upload_error = clean_and_validate_uploaded_df(uploaded_df)
+        if upload_error:
+            st.error(upload_error)
+            st.stop()
+
+        st.session_state.cities_df = cleaned_upload
         st.session_state.last_uploaded_name = uploaded_file.name
     data_source_label = f"Uploaded file: {uploaded_file.name}"
 else:
@@ -232,12 +294,11 @@ with tab_edit:
     )
 
     cleaned_df = edited_df.copy()
-    cleaned_df["city"] = cleaned_df["city"].astype(str).str.strip()
+    cleaned_df["city"] = cleaned_df["city"].where(cleaned_df["city"].notna(), "").astype(str).str.strip()
     valid_df = cleaned_df[
         (cleaned_df["city"] != "")
-        & (cleaned_df["city"].str.lower() != "none")
-        & (cleaned_df["city"].str.lower() != "nan")
-    ].dropna(subset=["active_fleet", "service_centres", "avg_tat_days", "parts_pendency_pct"]).reset_index(drop=True)
+        & (~cleaned_df["city"].str.lower().isin(["none", "nan"]))
+    ].dropna(subset=NUMERIC_COLUMNS).reset_index(drop=True)
 
     st.session_state.cities_df = valid_df
 
@@ -265,6 +326,7 @@ with tab_edit:
         if st.button("Reset Sample Data", use_container_width=True):
             st.session_state.cities_df = load_sample_data()
             st.session_state.last_uploaded_name = None
+            st.session_state.uploader_key += 1
             st.session_state.toast_msg = "Reset to the default 6 sample cities."
             st.rerun()
 
@@ -399,7 +461,7 @@ with tab_dashboard:
                 height=310,
                 plot_bgcolor="#ffffff",
                 paper_bgcolor="#ffffff",
-                xaxis=dict(range=[0, 105]),
+                xaxis=dict(range=[0, 108]),
             )
             st.plotly_chart(bar_fig, use_container_width=True)
 
@@ -452,7 +514,7 @@ with tab_dashboard:
             annotation_position="top left",
         )
         fig.update_layout(
-            margin=dict(l=10, r=10, t=25, b=10),
+            margin=dict(l=10, r=10, t=30, b=10),
             height=380,
             plot_bgcolor="#ffffff",
             paper_bgcolor="#ffffff",
@@ -508,29 +570,44 @@ with tab_whatif:
     sim_city = st.selectbox("Choose a city to simulate", options=results["city"].tolist())
     row = working_df[working_df["city"] == sim_city].iloc[0]
 
+    max_tat_cut = round(float(row["avg_tat_days"]), 1)
+    max_parts_cut = int(round(float(row["parts_pendency_pct"])))
+
     sc1, sc2, sc3 = st.columns(3)
     extra_centres = sc1.slider("Add new service centres", 0, 20, 4)
-    tat_improvement = sc2.slider(
-        "Reduce Avg TAT by (days)",
-        0.0,
-        float(row["avg_tat_days"]),
-        min(2.0, float(row["avg_tat_days"])),
-        step=0.5,
-    )
-    parts_improvement = sc3.slider(
-        "Cut parts pendency by (%)",
-        0,
-        int(row["parts_pendency_pct"]),
-        min(10, int(row["parts_pendency_pct"])),
-        step=1,
-    )
+
+    if max_tat_cut > 0.0:
+        tat_step = 0.5 if max_tat_cut >= 0.5 else 0.1
+        default_tat_cut = round(min(2.0, int(max_tat_cut / tat_step) * tat_step), 1)
+        tat_improvement = sc2.slider(
+            "Reduce Avg TAT by (days)",
+            min_value=0.0,
+            max_value=max_tat_cut,
+            value=float(default_tat_cut),
+            step=tat_step,
+        )
+    else:
+        tat_improvement = 0.0
+        sc2.info("Avg TAT is already **0.0 days**.")
+
+    if max_parts_cut > 0:
+        parts_improvement = sc3.slider(
+            "Cut parts pendency by (%)",
+            min_value=0,
+            max_value=max_parts_cut,
+            value=min(10, max_parts_cut),
+            step=1,
+        )
+    else:
+        parts_improvement = 0
+        sc3.info("Parts pendency is already **0%**.")
 
     sim_df = pd.DataFrame([{
         "city": sim_city,
         "active_fleet": row["active_fleet"],
         "service_centres": max(1, int(row["service_centres"]) + extra_centres),
-        "avg_tat_days": max(0.5, float(row["avg_tat_days"]) - tat_improvement),
-        "parts_pendency_pct": max(0, int(row["parts_pendency_pct"]) - parts_improvement),
+        "avg_tat_days": round(max(0.0, float(row["avg_tat_days"]) - tat_improvement), 2),
+        "parts_pendency_pct": max(0.0, float(row["parts_pendency_pct"]) - parts_improvement),
     }])
 
     before_row = results[results["city"] == sim_city].iloc[0]
@@ -566,9 +643,11 @@ with tab_whatif:
             reasons.append(f"Service-Debt Score ({after_score:.1f}) is still **≥ 60**")
         if after_tat > amber_tat_limit:
             tat_gap = after_tat - amber_tat_limit
+            tat_text = f"{after_tat:.1f}" if tat_gap >= 0.1 else f"{after_tat:.2f}"
+            gap_text = f"{tat_gap:.1f}" if tat_gap >= 0.1 else f"{tat_gap:.2f}"
             reasons.append(
-                f"Avg TAT ({after_tat:.1f}d) exceeds your **{amber_tat_limit:.1f}d** Amber limit — "
-                f"cut TAT by at least **{tat_gap:.1f} more day(s)**"
+                f"Avg TAT ({tat_text}d) exceeds your **{amber_tat_limit:.1f}d** Amber limit — "
+                f"cut TAT by at least **{gap_text} more day(s)**"
             )
         st.warning(f"**Still RED:** " + " and ".join(reasons) + " to flip to **AMBER**.")
     elif after_gate.startswith("AMBER"):
@@ -577,9 +656,11 @@ with tab_whatif:
             reasons.append(f"Service-Debt Score ({after_score:.1f}) is still **≥ 35**")
         if after_tat > green_tat_limit:
             tat_gap = after_tat - green_tat_limit
+            tat_text = f"{after_tat:.1f}" if tat_gap >= 0.1 else f"{after_tat:.2f}"
+            gap_text = f"{tat_gap:.1f}" if tat_gap >= 0.1 else f"{tat_gap:.2f}"
             reasons.append(
-                f"Avg TAT ({after_tat:.1f}d) exceeds your **{green_tat_limit:.1f}d** Green limit — "
-                f"cut TAT by at least **{tat_gap:.1f} more day(s)**"
+                f"Avg TAT ({tat_text}d) exceeds your **{green_tat_limit:.1f}d** Green limit — "
+                f"cut TAT by at least **{gap_text} more day(s)**"
             )
         st.info(f"**In AMBER:** " + " and ".join(reasons) + " to flip to **GREEN**.")
     else:
