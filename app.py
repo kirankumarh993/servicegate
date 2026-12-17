@@ -137,16 +137,15 @@ with st.sidebar:
 
     st.divider()
     st.header("2. Quick Policy Presets")
-    p1, p2, p3 = st.columns([1.3, 1.0, 0.9])
-    if p1.button("Balanced", use_container_width=True, help="Default operating guardrails"):
+    if st.button("Balanced", use_container_width=True, help="Default operating guardrails"):
         st.session_state.max_fleet = 1000
         st.session_state.green_tat = 2.5
         st.session_state.amber_tat = 5.0
-    if p2.button("Growth", use_container_width=True, help="Looser limits for faster expansion"):
+    if st.button("Growth", use_container_width=True, help="Looser limits for faster expansion"):
         st.session_state.max_fleet = 1250
         st.session_state.green_tat = 3.5
         st.session_state.amber_tat = 6.5
-    if p3.button("Strict", use_container_width=True, help="Service-first protection"):
+    if st.button("Strict", use_container_width=True, help="Service-first protection"):
         st.session_state.max_fleet = 800
         st.session_state.green_tat = 2.0
         st.session_state.amber_tat = 4.0
