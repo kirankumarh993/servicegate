@@ -1,9 +1,12 @@
 # ServiceGate ⚡ — EV Service-Readiness Gate Scorecard
 
+[![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://servicegate-7duyz5rrb6qw8zeo45w3e2.streamlit.app/)
 [![CI](https://github.com/kirankumarh993/servicegate/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kirankumarh993/servicegate/actions/workflows/ci.yml)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)
 ![Tests: 16 passing](https://img.shields.io/badge/tests-16%20passing-brightgreen.svg)
+
+**Live App:** [servicegate-7duyz5rrb6qw8zeo45w3e2.streamlit.app](https://servicegate-7duyz5rrb6qw8zeo45w3e2.streamlit.app/)
 
 **ServiceGate** is an open-source Python & Streamlit decision-gate scorecard that tells EV operations, service, and growth teams whether a city's repair network can safely absorb more vehicle deliveries—before ramping sales.
 
