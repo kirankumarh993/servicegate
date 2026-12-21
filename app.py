@@ -1,48 +1,16 @@
-"""ServiceGate: EV Service-Readiness Gate Scorecard (v3 Final)."""
+"""ServiceGate: EV Service-Readiness Gate Scorecard."""
 
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from src.data import REQUIRED_COLUMNS, load_sample_data, validate_csv
+from src.data import (
+    NUMERIC_COLUMNS,
+    REQUIRED_COLUMNS,
+    clean_and_validate_df,
+    load_sample_data,
+)
 from src.scoring import compute_city_scores
-
-NUMERIC_COLUMNS = [
-    "active_fleet",
-    "service_centres",
-    "avg_tat_days",
-    "parts_pendency_pct",
-]
-
-
-def clean_and_validate_uploaded_df(raw_df: pd.DataFrame) -> tuple[pd.DataFrame | None, str | None]:
-    """Validate uploaded CSV values so strings, blanks, negatives, or 0 centres fail cleanly."""
-    df = raw_df[REQUIRED_COLUMNS].copy()
-    df["city"] = df["city"].where(df["city"].notna(), "").astype(str).str.strip()
-    df = df[
-        (df["city"] != "") & (~df["city"].str.lower().isin(["nan", "none"]))
-    ].reset_index(drop=True)
-    if df.empty:
-        return None, "The uploaded CSV has no valid city rows."
-
-    for col in NUMERIC_COLUMNS:
-        df[col] = pd.to_numeric(df[col], errors="coerce")
-        if df[col].isna().any():
-            return None, f"Column **{col}** contains blank or non-numeric values. Please fix them and re-upload."
-
-    if (df["active_fleet"] < 0).any():
-        return None, "Column **active_fleet** cannot contain negative values."
-    if (df["service_centres"] < 1).any():
-        return None, "Column **service_centres** must be at least **1** for every city."
-    if (df["avg_tat_days"] < 0).any():
-        return None, "Column **avg_tat_days** cannot contain negative values."
-    if ((df["parts_pendency_pct"] < 0) | (df["parts_pendency_pct"] > 100)).any():
-        return None, "Column **parts_pendency_pct** must be between **0** and **100**."
-
-    df["active_fleet"] = df["active_fleet"].round().astype(int)
-    df["service_centres"] = df["service_centres"].round().astype(int)
-    return df, None
-
 
 st.set_page_config(page_title="ServiceGate", page_icon="⚡", layout="wide")
 
@@ -234,7 +202,7 @@ with st.sidebar:
     if tat_adjusted_msg:
         st.caption(tat_adjusted_msg)
 
-# Handle CSV upload cleanly
+# Handle CSV upload cleanly via shared validator in src.data
 if uploaded_file is not None:
     if st.session_state.last_uploaded_name != uploaded_file.name:
         try:
@@ -243,17 +211,11 @@ if uploaded_file is not None:
             st.error("Could not read that file. Please upload a valid UTF-8 CSV file.")
             st.stop()
 
-        is_valid, missing = validate_csv(uploaded_df)
-        if not is_valid:
-            st.error(
-                f"Missing required column(s): **{', '.join(missing)}**. "
-                "Download the Sample CSV Template in the sidebar to match the format."
-            )
-            st.stop()
-
-        cleaned_upload, upload_error = clean_and_validate_uploaded_df(uploaded_df)
+        cleaned_upload, upload_error = clean_and_validate_df(uploaded_df)
         if upload_error:
-            st.error(upload_error)
+            st.error(
+                f"{upload_error} Download the Sample CSV Template in the sidebar to match the format."
+            )
             st.stop()
 
         st.session_state.cities_df = cleaned_upload
@@ -286,8 +248,8 @@ with tab_edit:
         key="city_editor",
         column_config={
             "city": st.column_config.TextColumn("City", required=True),
-            "active_fleet": st.column_config.NumberColumn("Active Vehicles", min_value=0, step=500),
-            "service_centres": st.column_config.NumberColumn("Service Centres", min_value=1, step=1),
+            "active_fleet": st.column_config.NumberColumn("Active Vehicles", min_value=0, step=500, format="%d"),
+            "service_centres": st.column_config.NumberColumn("Service Centres", min_value=1, step=1, format="%d"),
             "avg_tat_days": st.column_config.NumberColumn("Avg Repair TAT (Days)", min_value=0.0, step=0.5),
             "parts_pendency_pct": st.column_config.NumberColumn("Parts Pendency (%)", min_value=0, max_value=100, step=1),
         },
@@ -299,6 +261,13 @@ with tab_edit:
         (cleaned_df["city"] != "")
         & (~cleaned_df["city"].str.lower().isin(["none", "nan"]))
     ].dropna(subset=NUMERIC_COLUMNS).reset_index(drop=True)
+
+    dupes = valid_df["city"].str.lower()[valid_df["city"].str.lower().duplicated()].unique().tolist()
+    if dupes:
+        st.warning(
+            f"Duplicate city name(s) detected: **{', '.join(dupes)}**. "
+            "Keep one row per city so the What-If Simulator targets the right entry."
+        )
 
     st.session_state.cities_df = valid_df
 
@@ -555,7 +524,7 @@ with tab_dashboard:
     )
 
     st.download_button(
-        label="Download Scored Report (CSV)",
+        label="Download Scored Report — All Cities (CSV)",
         data=results.drop(columns=["gate_badge"]).to_csv(index=False).encode("utf-8"),
         file_name="servicegate_scored_cities.csv",
         mime="text/csv",
@@ -633,9 +602,10 @@ with tab_whatif:
         st.write(f"**Fleet / Centre:** {int(after_row['fleet_per_centre'])}")
         st.write(f"**Avg TAT:** {after_row['avg_tat_days']} days")
 
+    before_gate = str(before_row["gate_status"])
     after_score = float(after_row["service_debt_score"])
     after_tat = float(after_row["avg_tat_days"])
-    after_gate = after_row["gate_status"]
+    after_gate = str(after_row["gate_status"])
 
     if after_gate.startswith("RED"):
         reasons = []
@@ -649,7 +619,8 @@ with tab_whatif:
                 f"Avg TAT ({tat_text}d) exceeds your **{amber_tat_limit:.1f}d** Amber limit — "
                 f"cut TAT by at least **{gap_text} more day(s)**"
             )
-        st.warning(f"**Still RED:** " + " and ".join(reasons) + " to flip to **AMBER**.")
+        label = "**Still RED:**" if before_gate.startswith("RED") else "**In RED:**"
+        st.warning(f"{label} " + " and ".join(reasons) + " to flip to **AMBER**.")
     elif after_gate.startswith("AMBER"):
         reasons = []
         if after_score >= 35:
@@ -662,10 +633,12 @@ with tab_whatif:
                 f"Avg TAT ({tat_text}d) exceeds your **{green_tat_limit:.1f}d** Green limit — "
                 f"cut TAT by at least **{gap_text} more day(s)**"
             )
-        st.info(f"**In AMBER:** " + " and ".join(reasons) + " to flip to **GREEN**.")
+        label = "**Flipped to AMBER!**" if before_gate.startswith("RED") else "**In AMBER:**"
+        st.info(f"{label} " + " and ".join(reasons) + " to flip to **GREEN**.")
     else:
+        lead = "**Still GREEN:**" if before_gate.startswith("GREEN") else "**Flipped to GREEN!**"
         st.success(
-            f"**Flipped to GREEN!** Service-Debt Score ({after_score:.1f} < 35) and "
+            f"{lead} Service-Debt Score ({after_score:.1f} < 35) and "
             f"Avg TAT ({after_tat:.1f}d ≤ {green_tat_limit:.1f}d) both clear your scaling gate."
         )
 

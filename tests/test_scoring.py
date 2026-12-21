@@ -2,7 +2,13 @@
 
 import pandas as pd
 
-from src.data import REQUIRED_COLUMNS, load_sample_data, validate_csv
+from src.data import (
+    NUMERIC_COLUMNS,
+    REQUIRED_COLUMNS,
+    clean_and_validate_df,
+    load_sample_data,
+    validate_csv,
+)
 from src.scoring import compute_city_scores
 
 
@@ -13,6 +19,10 @@ def test_sample_data_schema_and_count():
     assert missing == []
     assert list(df.columns) == REQUIRED_COLUMNS
     assert len(df) == 6
+    cleaned, err = clean_and_validate_df(df)
+    assert err is None
+    assert cleaned is not None
+    assert len(cleaned) == 6
 
 
 def test_validate_csv_detects_missing_columns():
@@ -20,6 +30,92 @@ def test_validate_csv_detects_missing_columns():
     is_valid, missing = validate_csv(df)
     assert is_valid is False
     assert missing == ["service_centres", "avg_tat_days", "parts_pendency_pct"]
+
+
+def test_clean_and_validate_df_drops_blank_cities_and_extra_columns():
+    raw = pd.concat(
+        [
+            load_sample_data().assign(extra_col="ignored"),
+            pd.DataFrame(
+                [
+                    {
+                        "city": "   ",
+                        "active_fleet": 1000,
+                        "service_centres": 2,
+                        "avg_tat_days": 1.5,
+                        "parts_pendency_pct": 10,
+                        "extra_col": "x",
+                    },
+                    {
+                        "city": None,
+                        "active_fleet": None,
+                        "service_centres": None,
+                        "avg_tat_days": None,
+                        "parts_pendency_pct": None,
+                        "extra_col": "y",
+                    },
+                ]
+            ),
+        ],
+        ignore_index=True,
+    )
+    cleaned, err = clean_and_validate_df(raw)
+    assert err is None
+    assert list(cleaned.columns) == REQUIRED_COLUMNS
+    assert len(cleaned) == 6
+
+
+def test_clean_and_validate_df_rejects_bad_inputs():
+    base = {
+        "city": "TestCity",
+        "active_fleet": 1000,
+        "service_centres": 2,
+        "avg_tat_days": 2.0,
+        "parts_pendency_pct": 10,
+    }
+
+    # Missing column
+    _, err = clean_and_validate_df(pd.DataFrame([{"city": "TestCity"}]))
+    assert err is not None and "Missing required column" in err
+
+    # Empty CSV
+    _, err = clean_and_validate_df(pd.DataFrame(columns=REQUIRED_COLUMNS))
+    assert err is not None and "no valid city rows" in err
+
+    # Case-insensitive duplicate city
+    dup_df = pd.DataFrame([base, {**base, "city": "testcity"}])
+    _, err = clean_and_validate_df(dup_df)
+    assert err is not None and "Duplicate city" in err
+
+    # Non-numeric string & infinite value
+    for col in NUMERIC_COLUMNS:
+        _, err = clean_and_validate_df(pd.DataFrame([{**base, col: "N/A"}]))
+        assert err is not None and col in err
+        _, err = clean_and_validate_df(pd.DataFrame([{**base, col: float("inf")}]))
+        assert err is not None and "infinite" in err
+
+    # Bounds and whole-number rules
+    bad_cases = [
+        ("active_fleet", -1, "negative"),
+        ("active_fleet", 1000.5, "whole numbers"),
+        ("service_centres", 0, "at least **1**"),
+        ("service_centres", 2.5, "whole numbers"),
+        ("avg_tat_days", -0.5, "negative"),
+        ("parts_pendency_pct", -1, "between **0** and **100**"),
+        ("parts_pendency_pct", 101, "between **0** and **100**"),
+    ]
+    for col, value, expected in bad_cases:
+        cleaned, err = clean_and_validate_df(pd.DataFrame([{**base, col: value}]))
+        assert cleaned is None
+        assert err is not None and expected in err
+
+    # Whole-number floats are accepted and coerced to int
+    cleaned, err = clean_and_validate_df(
+        pd.DataFrame([{**base, "active_fleet": 1000.0, "service_centres": 2.0}])
+    )
+    assert err is None
+    assert cleaned["active_fleet"].dtype == int
+    assert cleaned["service_centres"].dtype == int
 
 
 def test_balanced_preset_sample_gates_and_sorting():
@@ -86,10 +182,22 @@ def test_recommend_action_respects_parts_pendency_threshold():
     assert "spare-parts supply" in actions["NoGapHighParts"]
 
 
-def test_zero_service_centres_does_not_divide_by_zero():
+def test_zero_service_centres_with_active_fleet_forces_red():
     df = pd.DataFrame([
-        {"city": "NoWorkshop", "active_fleet": 5000, "service_centres": 0, "avg_tat_days": 1.0, "parts_pendency_pct": 5}
+        {"city": "NoWorkshop", "active_fleet": 5000, "service_centres": 0, "avg_tat_days": 1.0, "parts_pendency_pct": 5},
+        {"city": "NoWorkshopParts", "active_fleet": 5000, "service_centres": 0, "avg_tat_days": 1.0, "parts_pendency_pct": 25},
+        {"city": "EmptyCity", "active_fleet": 0, "service_centres": 0, "avg_tat_days": 0.0, "parts_pendency_pct": 0},
     ])
-    row = compute_city_scores(df).iloc[0]
-    assert row["fleet_per_centre"] == 5000.0
-    assert row["gate_status"].startswith("AMBER")
+    rows = {r["city"]: r for _, r in compute_city_scores(df).iterrows()}
+
+    assert rows["NoWorkshop"]["fleet_per_centre"] == 5000.0
+    assert rows["NoWorkshop"]["service_debt_score"] >= 60.0
+    assert rows["NoWorkshop"]["gate_status"].startswith("RED")
+    assert "Zero workshops" in rows["NoWorkshop"]["recommended_action"]
+    assert "15%" not in rows["NoWorkshop"]["recommended_action"]
+
+    assert rows["NoWorkshopParts"]["gate_status"].startswith("RED")
+    assert "15%" in rows["NoWorkshopParts"]["recommended_action"]
+
+    assert rows["EmptyCity"]["service_debt_score"] == 0.0
+    assert rows["EmptyCity"]["gate_status"].startswith("GREEN")
