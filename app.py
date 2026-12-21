@@ -1,50 +1,41 @@
-"""ServiceGate: EV Service-Readiness Gate Scorecard (v3 Final)."""
+"""ServiceGate: EV Service-Readiness Gate Scorecard."""
 
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from src.data import REQUIRED_COLUMNS, load_sample_data, validate_csv
+from src.blackboard import ALLOWED_ENTRY_TYPES, StatefulBlackboard
+from src.data import (
+    NUMERIC_COLUMNS,
+    REQUIRED_COLUMNS,
+    clean_and_validate_df,
+    load_sample_data,
+)
 from src.scoring import compute_city_scores
 
-NUMERIC_COLUMNS = [
-    "active_fleet",
-    "service_centres",
-    "avg_tat_days",
-    "parts_pendency_pct",
-]
-
-
-def clean_and_validate_uploaded_df(raw_df: pd.DataFrame) -> tuple[pd.DataFrame | None, str | None]:
-    """Validate uploaded CSV values so strings, blanks, negatives, or 0 centres fail cleanly."""
-    df = raw_df[REQUIRED_COLUMNS].copy()
-    df["city"] = df["city"].where(df["city"].notna(), "").astype(str).str.strip()
-    df = df[
-        (df["city"] != "") & (~df["city"].str.lower().isin(["nan", "none"]))
-    ].reset_index(drop=True)
-    if df.empty:
-        return None, "The uploaded CSV has no valid city rows."
-
-    for col in NUMERIC_COLUMNS:
-        df[col] = pd.to_numeric(df[col], errors="coerce")
-        if df[col].isna().any():
-            return None, f"Column **{col}** contains blank or non-numeric values. Please fix them and re-upload."
-
-    if (df["active_fleet"] < 0).any():
-        return None, "Column **active_fleet** cannot contain negative values."
-    if (df["service_centres"] < 1).any():
-        return None, "Column **service_centres** must be at least **1** for every city."
-    if (df["avg_tat_days"] < 0).any():
-        return None, "Column **avg_tat_days** cannot contain negative values."
-    if ((df["parts_pendency_pct"] < 0) | (df["parts_pendency_pct"] > 100)).any():
-        return None, "Column **parts_pendency_pct** must be between **0** and **100**."
-
-    df["active_fleet"] = df["active_fleet"].round().astype(int)
-    df["service_centres"] = df["service_centres"].round().astype(int)
-    return df, None
-
-
 st.set_page_config(page_title="ServiceGate", page_icon="⚡", layout="wide")
+
+
+def _trace_lineage(blackboard: StatefulBlackboard, target_id: str) -> list:
+    """Return upstream causal chain ending at target_id, in chronological order."""
+    by_id = {entry.id: entry for entry in blackboard.entries}
+    if target_id not in by_id:
+        return []
+    visited: set[str] = set()
+    chain = []
+
+    def _visit(entry_id: str) -> None:
+        if entry_id in visited or entry_id not in by_id:
+            return
+        visited.add(entry_id)
+        entry = by_id[entry_id]
+        for ref_id in entry.evidence_refs:
+            _visit(ref_id)
+        chain.append(entry)
+
+    _visit(target_id)
+    return chain
+
 
 # Custom SaaS-style CSS for crisp cards, header banner, chart frames, and hierarchy
 st.markdown(
@@ -130,7 +121,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# Initialize session state for smooth editing, deletion, presets, and clean CSV resets
+# Initialize session state for smooth editing, presets, CSV resets, and Stateful Blackboard
 if "max_fleet" not in st.session_state:
     st.session_state.max_fleet = 1000
 if "green_tat" not in st.session_state:
@@ -145,6 +136,8 @@ if "uploader_key" not in st.session_state:
     st.session_state.uploader_key = 0
 if "toast_msg" not in st.session_state:
     st.session_state.toast_msg = None
+if "blackboard" not in st.session_state:
+    st.session_state.blackboard = StatefulBlackboard()
 
 if st.session_state.toast_msg:
     st.toast(st.session_state.toast_msg, icon="✅")
@@ -154,9 +147,9 @@ if st.session_state.toast_msg:
 st.markdown(
     """
     <div class="sg-hero">
-        <span class="sg-badge">Open-Source EV Ops Tool</span>
+        <span class="sg-badge">Open-Source EV Ops Tool · Stateful Audit</span>
         <h1>ServiceGate ⚡</h1>
-        <p>Check whether a city's repair network can handle more EV deliveries — in 30 seconds. Explore sample cities, edit live, or upload your own CSV.</p>
+        <p>Check whether a city's repair network can handle more EV deliveries — in 30 seconds. Explore sample cities, edit live, simulate fixes, and inspect the provenance-tracked Audit Blackboard.</p>
     </div>
     """,
     unsafe_allow_html=True,
@@ -234,7 +227,7 @@ with st.sidebar:
     if tat_adjusted_msg:
         st.caption(tat_adjusted_msg)
 
-# Handle CSV upload cleanly
+# Handle CSV upload cleanly via shared validator in src.data
 if uploaded_file is not None:
     if st.session_state.last_uploaded_name != uploaded_file.name:
         try:
@@ -243,17 +236,11 @@ if uploaded_file is not None:
             st.error("Could not read that file. Please upload a valid UTF-8 CSV file.")
             st.stop()
 
-        is_valid, missing = validate_csv(uploaded_df)
-        if not is_valid:
-            st.error(
-                f"Missing required column(s): **{', '.join(missing)}**. "
-                "Download the Sample CSV Template in the sidebar to match the format."
-            )
-            st.stop()
-
-        cleaned_upload, upload_error = clean_and_validate_uploaded_df(uploaded_df)
+        cleaned_upload, upload_error = clean_and_validate_df(uploaded_df)
         if upload_error:
-            st.error(upload_error)
+            st.error(
+                f"{upload_error} Download the Sample CSV Template in the sidebar to match the format."
+            )
             st.stop()
 
         st.session_state.cities_df = cleaned_upload
@@ -266,8 +253,8 @@ else:
     data_source_label = "Sample dataset (editable in the 'Edit / Add Cities' tab)"
 
 # Clean, guided tabs
-tab_dashboard, tab_edit, tab_whatif, tab_guide = st.tabs(
-    ["Dashboard & Actions", "Edit / Add Cities", "What-If Simulator", "How It Works"]
+tab_dashboard, tab_edit, tab_whatif, tab_audit, tab_guide = st.tabs(
+    ["Dashboard & Actions", "Edit / Add Cities", "What-If Simulator", "Audit Blackboard", "How It Works"]
 )
 
 # ---------------- TAB 2: EDIT / ADD / DELETE CITIES ----------------
@@ -286,8 +273,8 @@ with tab_edit:
         key="city_editor",
         column_config={
             "city": st.column_config.TextColumn("City", required=True),
-            "active_fleet": st.column_config.NumberColumn("Active Vehicles", min_value=0, step=500),
-            "service_centres": st.column_config.NumberColumn("Service Centres", min_value=1, step=1),
+            "active_fleet": st.column_config.NumberColumn("Active Vehicles", min_value=0, step=500, format="%d"),
+            "service_centres": st.column_config.NumberColumn("Service Centres", min_value=1, step=1, format="%d"),
             "avg_tat_days": st.column_config.NumberColumn("Avg Repair TAT (Days)", min_value=0.0, step=0.5),
             "parts_pendency_pct": st.column_config.NumberColumn("Parts Pendency (%)", min_value=0, max_value=100, step=1),
         },
@@ -299,6 +286,13 @@ with tab_edit:
         (cleaned_df["city"] != "")
         & (~cleaned_df["city"].str.lower().isin(["none", "nan"]))
     ].dropna(subset=NUMERIC_COLUMNS).reset_index(drop=True)
+
+    dupes = valid_df["city"].str.lower()[valid_df["city"].str.lower().duplicated()].unique().tolist()
+    if dupes:
+        st.warning(
+            f"Duplicate city name(s) detected: **{', '.join(dupes)}**. "
+            "Keep one row per city so the What-If Simulator targets the right entry."
+        )
 
     st.session_state.cities_df = valid_df
 
@@ -336,12 +330,20 @@ if working_df.empty:
         st.warning("Add at least one city in the **Edit / Add Cities** tab to view scores.")
     st.stop()
 
-# Score cities
+# Score cities and record into the append-only Stateful Blackboard (deduplicated via SHA-256)
 results = compute_city_scores(
     working_df,
     max_fleet_per_centre=max_fleet_per_centre,
     green_tat_limit=green_tat_limit,
     amber_tat_limit=amber_tat_limit,
+)
+blackboard: StatefulBlackboard = st.session_state.blackboard
+blackboard.record_portfolio_evaluation(
+    scored_df=results,
+    max_fleet_per_centre=max_fleet_per_centre,
+    green_tat_limit=green_tat_limit,
+    amber_tat_limit=amber_tat_limit,
+    source_label=data_source_label,
 )
 
 badge_map = {
@@ -406,7 +408,7 @@ with tab_dashboard:
     st.info(
         f"**Executive Summary:** **{red_count} of {total_count}** cities are in **RED (high Service Debt)**, "
         f"**{amber_count}** in **AMBER**, and **{green_count}** in **GREEN (safe to scale)**. "
-        "Check the full-width **Recommended Actions** table below for exact next steps."
+        "Check the full-width **Recommended Actions** table below or open **Audit Blackboard** for full provenance."
     )
 
     # Filter & search controls
@@ -555,7 +557,7 @@ with tab_dashboard:
     )
 
     st.download_button(
-        label="Download Scored Report (CSV)",
+        label="Download Scored Report — All Cities (CSV)",
         data=results.drop(columns=["gate_badge"]).to_csv(index=False).encode("utf-8"),
         file_name="servicegate_scored_cities.csv",
         mime="text/csv",
@@ -633,9 +635,10 @@ with tab_whatif:
         st.write(f"**Fleet / Centre:** {int(after_row['fleet_per_centre'])}")
         st.write(f"**Avg TAT:** {after_row['avg_tat_days']} days")
 
+    before_gate = str(before_row["gate_status"])
     after_score = float(after_row["service_debt_score"])
     after_tat = float(after_row["avg_tat_days"])
-    after_gate = after_row["gate_status"]
+    after_gate = str(after_row["gate_status"])
 
     if after_gate.startswith("RED"):
         reasons = []
@@ -649,7 +652,8 @@ with tab_whatif:
                 f"Avg TAT ({tat_text}d) exceeds your **{amber_tat_limit:.1f}d** Amber limit — "
                 f"cut TAT by at least **{gap_text} more day(s)**"
             )
-        st.warning(f"**Still RED:** " + " and ".join(reasons) + " to flip to **AMBER**.")
+        label = "**Still RED:**" if before_gate.startswith("RED") else "**In RED:**"
+        st.warning(f"{label} " + " and ".join(reasons) + " to flip to **AMBER**.")
     elif after_gate.startswith("AMBER"):
         reasons = []
         if after_score >= 35:
@@ -662,14 +666,217 @@ with tab_whatif:
                 f"Avg TAT ({tat_text}d) exceeds your **{green_tat_limit:.1f}d** Green limit — "
                 f"cut TAT by at least **{gap_text} more day(s)**"
             )
-        st.info(f"**In AMBER:** " + " and ".join(reasons) + " to flip to **GREEN**.")
+        label = "**Flipped to AMBER!**" if before_gate.startswith("RED") else "**In AMBER:**"
+        st.info(f"{label} " + " and ".join(reasons) + " to flip to **GREEN**.")
     else:
+        lead = "**Still GREEN:**" if before_gate.startswith("GREEN") else "**Flipped to GREEN!**"
         st.success(
-            f"**Flipped to GREEN!** Service-Debt Score ({after_score:.1f} < 35) and "
+            f"{lead} Service-Debt Score ({after_score:.1f} < 35) and "
             f"Avg TAT ({after_tat:.1f}d ≤ {green_tat_limit:.1f}d) both clear your scaling gate."
         )
 
-# ---------------- TAB 4: HOW IT WORKS ----------------
+    st.divider()
+    if st.button(
+        "Record Scenario to Audit Blackboard",
+        type="primary",
+        help="Appends this What-If calculation to the Audit Blackboard and marks the city's open signal addressed if its gate tier improves.",
+    ):
+        recorded = blackboard.record_simulation(
+            city=sim_city,
+            before_row=before_row,
+            after_row=after_row,
+            extra_centres=extra_centres,
+            tat_improvement=tat_improvement,
+            parts_improvement=parts_improvement,
+        )
+        if recorded:
+            st.toast(f"Logged **{sim_city}** scenario to the Audit Blackboard.", icon="✅")
+        else:
+            st.toast("This exact scenario is already recorded in the current iteration.", icon="ℹ️")
+
+# ---------------- TAB 4: AUDIT BLACKBOARD ----------------
+with tab_audit:
+    st.subheader("Stateful Audit Blackboard")
+    st.caption(
+        "Append-only, SHA-256 deduplicated decision memory inspired by "
+        "[Irys Stateful Swarms](https://github.com/dl1683/irys-stateful-swarms). "
+        "Every score, gap, and logged What-If scenario preserves explicit upstream evidence links."
+    )
+
+    bb_summary = blackboard.summary()
+    by_status = bb_summary["signals_by_status"]
+    by_type = bb_summary["entries_by_type"]
+
+    ak1, ak2, ak3, ak4 = st.columns(4)
+    ak1.markdown(
+        f"""
+        <div class="sg-kpi sg-kpi-total">
+            <div class="sg-kpi-label">Iterations</div>
+            <div class="sg-kpi-value">{bb_summary['iterations']}</div>
+            <div class="sg-kpi-sub">Policy / data snapshots</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    ak2.markdown(
+        f"""
+        <div class="sg-kpi sg-kpi-green">
+            <div class="sg-kpi-label">Typed Entries</div>
+            <div class="sg-kpi-value">{bb_summary['total_entries']}</div>
+            <div class="sg-kpi-sub">{by_type['observation']} obs · {by_type['calculation']} calc · {by_type['gap']} gaps</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    ak3.markdown(
+        f"""
+        <div class="sg-kpi sg-kpi-amber">
+            <div class="sg-kpi-label">Provenance Links</div>
+            <div class="sg-kpi-value">{bb_summary['provenance_links']}</div>
+            <div class="sg-kpi-sub">Verified upstream refs</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    ak4.markdown(
+        f"""
+        <div class="sg-kpi sg-kpi-red">
+            <div class="sg-kpi-label">Open Signals</div>
+            <div class="sg-kpi-value">{by_status['open']}</div>
+            <div class="sg-kpi-sub">{by_status['addressed']} addressed · {by_status['expired']} expired</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # Targeted Signals table
+    st.subheader("Targeted Signals (Question Lifecycle)")
+    signals_df = blackboard.signals_dataframe()
+    sig_filter = st.segmented_control(
+        "Filter signals by status",
+        options=["All", "open", "addressed", "expired"],
+        default="All",
+        key="bb_sig_filter",
+    )
+    filtered_signals = signals_df.copy()
+    if not filtered_signals.empty and sig_filter and sig_filter != "All":
+        filtered_signals = filtered_signals[filtered_signals["Status"] == sig_filter]
+
+    if not filtered_signals.empty:
+        st.dataframe(
+            filtered_signals,
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "Question": st.column_config.TextColumn("Question", width="large"),
+            },
+        )
+    else:
+        st.info("No signals match the selected status filter.")
+
+    # Append-Only Entries table
+    st.subheader("Append-Only Entries & Evidence Chain")
+    entries_df = blackboard.entries_dataframe()
+    ef1, ef2, ef3 = st.columns(3)
+    with ef1:
+        type_filter = st.selectbox(
+            "Filter by entry type",
+            options=["All", *ALLOWED_ENTRY_TYPES],
+            key="bb_type_filter",
+        )
+    with ef2:
+        city_opts = sorted(entries_df["City"].unique().tolist()) if not entries_df.empty else []
+        city_filter = st.selectbox(
+            "Filter by city",
+            options=["All", *city_opts],
+            key="bb_city_filter",
+        )
+    with ef3:
+        iter_opts = sorted(entries_df["Iter"].unique().tolist()) if not entries_df.empty else []
+        iter_filter = st.selectbox(
+            "Filter by iteration",
+            options=["All", *[str(i) for i in iter_opts]],
+            key="bb_iter_filter",
+        )
+
+    filtered_entries = entries_df.copy()
+    if not filtered_entries.empty:
+        if type_filter != "All":
+            filtered_entries = filtered_entries[filtered_entries["Type"] == type_filter]
+        if city_filter != "All":
+            filtered_entries = filtered_entries[filtered_entries["City"] == city_filter]
+        if iter_filter != "All":
+            filtered_entries = filtered_entries[filtered_entries["Iter"] == int(iter_filter)]
+
+    if not filtered_entries.empty:
+        st.dataframe(
+            filtered_entries,
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "Content": st.column_config.TextColumn("Content", width="large"),
+            },
+        )
+    else:
+        st.info("No entries match the current filters.")
+
+    # Interactive Provenance Tracer
+    st.subheader("Trace Entry Lineage")
+    if not entries_df.empty:
+        id_labels = {
+            e.id: f"{e.id} · [{e.entry_type}] {e.city} (iter {e.iteration})"
+            for e in blackboard.entries
+        }
+        default_idx = len(blackboard.entries) - 1
+        selected_id = st.selectbox(
+            "Pick an entry to trace back to its source evidence",
+            options=list(id_labels.keys()),
+            index=default_idx,
+            format_func=lambda eid: id_labels[eid],
+            key="bb_trace_id",
+        )
+        lineage = _trace_lineage(blackboard, selected_id)
+        for step_idx, item in enumerate(lineage, start=1):
+            refs_text = f"← refs: {', '.join(item.evidence_refs)}" if item.evidence_refs else "← root"
+            st.markdown(
+                f"{step_idx}. **`{item.id}`** (`{item.entry_type}`, `{item.worker}`, conf `{item.confidence}`) "
+                f"{refs_text} — {item.content}"
+            )
+
+    st.divider()
+    ex1, ex2, ex3 = st.columns([1.2, 1.2, 1])
+    with ex1:
+        st.download_button(
+            label="Download Audit Log (JSON)",
+            data=blackboard.to_json().encode("utf-8"),
+            file_name="servicegate_blackboard_audit.json",
+            mime="application/json",
+            type="primary",
+            use_container_width=True,
+        )
+    with ex2:
+        st.download_button(
+            label="Download Entries (CSV)",
+            data=entries_df.to_csv(index=False).encode("utf-8"),
+            file_name="servicegate_blackboard_entries.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )
+    with ex3:
+        if st.button("Reset Audit Log", use_container_width=True):
+            st.session_state.blackboard = StatefulBlackboard()
+            for widget_key in (
+                "bb_sig_filter",
+                "bb_type_filter",
+                "bb_city_filter",
+                "bb_iter_filter",
+                "bb_trace_id",
+            ):
+                st.session_state.pop(widget_key, None)
+            st.session_state.toast_msg = "Audit Blackboard reset — current state re-recorded as iteration 0."
+            st.rerun()
+
+# ---------------- TAB 5: HOW IT WORKS ----------------
 with tab_guide:
     st.subheader("How ServiceGate Scores a City")
     st.markdown(
@@ -684,6 +891,11 @@ with tab_guide:
         - **🟢 GREEN — Scale:** Score `< 35` *and* TAT ≤ your Green limit. Safe to expand marketing and dealers.
         - **🟡 AMBER — Hold & Expand Service:** Score `< 60` *and* TAT ≤ your Amber limit. Add workshop capacity before ramping sales.
         - **🔴 RED — Pause Expansion:** Score `≥ 60` *or* TAT exceeds your Amber limit. Fix repair bottlenecks first.
+
+        **Stateful Audit Blackboard (Architecture)**
+        - Modeled on the persistent blackboard pattern in [Irys Stateful Swarms](https://github.com/dl1683/irys-stateful-swarms) (`src/blackboard.py`).
+        - Stores immutable typed entries (`strategy`, `observation`, `calculation`, `analysis`, `gap`) with verified `evidence_refs` links and SHA-256 deduplication across reruns.
+        - Tracks targeted `question` signals from `open` → `addressed` (via logged What-If scenarios) or `expired` (when policy rules or city inputs change).
 
         **Future v2 Enterprise Roadmap**
         - Role-based access control (Analyst draft vs. TL/Manager approval queue / Maker-Checker workflow), anomaly validation, and database-backed audit logs.
