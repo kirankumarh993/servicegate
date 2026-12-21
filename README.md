@@ -1,46 +1,176 @@
 # ServiceGate ⚡ — EV Service-Readiness Gate Scorecard
 
-**ServiceGate** is an open-source Python & Streamlit application that turns city-level EV fleet size, workshop capacity, repair turnaround time (TAT), and spare-parts pendency into a **Red / Amber / Green "Go-to-Scale" decision gate**.
+[![CI](https://github.com/kirankumarh993/servicegate/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kirankumarh993/servicegate/actions/workflows/ci.yml)
+![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
+![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)
+![Tests: 16 passing](https://img.shields.io/badge/tests-16%20passing-brightgreen.svg)
 
-Built as the companion implementation to **Challenge 01 (*The Service-Debt Paradox*)** for **Challenge 02 — Build & Contribute (`#ProveItWithIRYS`)**.
+**ServiceGate** is an open-source Python & Streamlit decision-gate scorecard that tells EV operations, service, and growth teams whether a city's repair network can safely absorb more vehicle deliveries—before ramping sales.
 
-- **Live App:** `[Paste your live Streamlit Cloud URL here]`
+Built as the open-source companion implementation to **Challenge 01 (*The Service-Debt Paradox*)** for **Challenge 02 — Build & Contribute**.
+
+---
 
 ## Why ServiceGate?
-When EV deliveries outpace repair capacity, brands accumulate compounding **Service Debt**: rising TAT, spare-parts backlogs, falling trust, and higher customer-acquisition costs. ServiceGate sits *upstream* of marketing and dealer allocation to flag overloaded cities before expansion makes bottlenecks worse.
 
-## Key Features
-- **Executive Dashboard:** KPI cards, summary banner, status filter pills, city search, and a full-width **Recommended Actions** table with CSV export.
-- **Visual Analytics:** Ranked horizontal **Service-Debt Score** bar chart, **Portfolio Gate Split** donut chart, and **Fleet Load vs. Repair TAT** risk map.
-- **Quick Policy Presets & Guarded Gate Rules:** One-click **Balanced / Growth / Strict** sidebar presets plus sliders with automatic `Green < Amber` TAT validation.
-- **Live City Editor:** Edit rows in-browser, add new cities, delete cities with toast confirmations, or reset cleanly to the 6 sample Indian E2W cities.
-- **CSV Upload & Validation:** Upload any custom city-level CSV (with a downloadable template) and get readable errors for missing columns, non-numeric entries, blank values, negative numbers, or `0` service centres.
-- **What-If Capacity Simulator:** Test adding service centres, cutting TAT, and reducing parts pendency for any city with dynamic explanations showing what it takes to flip **RED → AMBER → GREEN**.
+When EV brands scale deliveries faster than workshop capacity, they accumulate compounding **Service Debt**: rising repair turnaround times (TAT), parts backlogs, and eroding customer trust. Most dashboards only report damage after it happens. ServiceGate sits *upstream* as a pre-expansion safety valve—converting city-level fleet size, workshop count, repair TAT, and spare-parts pendency into a transparent **0–100 Service-Debt Score** and an actionable **Red / Amber / Green scaling gate**.
 
-## How Scoring Works
-ServiceGate combines three normalized operational signals into a **Service-Debt Score (0–100)**, where lower is healthier:
+### Core Scoring Formula (Weights: 35 / 40 / 25)
 
-| Signal | Weight | Normalization |
-| :--- | :---: | :--- |
-| **Fleet Load** (`active_fleet / service_centres`) | **35%** | Compared against `2 × max_fleet_per_centre` (capped at 100) |
-| **Repair TAT** (`avg_tat_days`) | **40%** | Divided by a 10-day stress ceiling (capped at 100) |
-| **Parts Pendency** (`parts_pendency_pct`) | **25%** | Percentage of repair tickets waiting on parts (0–100) |
+```text
+Service-Debt Score (0–100, lower is healthier)
+  = 0.35 × Fleet Load Risk   (active_fleet / service_centres vs. 2× target limit, capped 0–100)
+  + 0.40 × Repair TAT Risk   (avg_tat_days / 10 days, capped 0–100)
+  + 0.25 × Parts Pendency    (parts_pendency_pct, capped 0–100)
+```
 
-**Gate Rules**
-- **🟢 GREEN — Scale:** Score `< 35` *and* TAT ≤ Green limit. Safe to expand marketing and dealer allocation.
-- **🟡 AMBER — Hold & Expand Service:** Score `< 60` *and* TAT ≤ Amber limit. Add workshop capacity before ramping sales.
-- **🔴 RED — Pause Expansion:** Score `≥ 60` *or* TAT exceeds Amber limit. Resolve repair bottlenecks first.
+| Gate Status | Rule | Meaning |
+| --- | --- | --- |
+| **🟢 GREEN — Scale** | Score `< 35` **and** TAT `<=` Green limit | Safe to expand marketing and dealer allocation |
+| **🟡 AMBER — Hold & Expand Service** | Score `< 60` **and** TAT `<=` Amber limit | Add workshop capacity before ramping sales |
+| **🔴 RED — Pause Expansion** | Score `>= 60` **or** TAT `>` Amber limit **or** `service_centres == 0` with `active_fleet > 0` | Fix repair bottlenecks immediately (zero-workshop floor: `60.0`) |
+
+---
+
+## Architecture & Stateful Audit Blackboard
+
+Instead of discarding intermediate reasoning on every Streamlit rerun, ServiceGate includes an append-only, provenance-tracked **`StatefulBlackboard`** (`src/blackboard.py`) modeled on the persistent blackboard pattern in [Irys Stateful Swarms](https://github.com/dl1683/irys-stateful-swarms):
+
+```text
+CSV Upload / Live Editor / Sample Data
+              │
+              ▼
+   src/data.py  (clean_and_validate_df)
+   Schema, bounds, finiteness, whole-number & case-insensitive duplicate checks
+              │
+              ▼
+   src/scoring.py  (compute_city_scores)
+   35/40/25 formula, TAT overrides, zero-workshop RED floor (60.0), action copy
+              │
+              ▼
+   src/blackboard.py  (StatefulBlackboard)
+   SHA-256 deduplicated iterations · immutable typed entries
+   (strategy → observation → calculation → analysis → gap)
+   Targeted signals (open → addressed / expired) · verified evidence_refs
+              │
+              ▼
+   app.py  (5-Tab Streamlit UI)
+   Dashboard & Actions │ Edit / Add Cities │ What-If Simulator │ Audit Blackboard │ How It Works
+```
+
+- **Strict provenance:** Every entry verifies its upstream `evidence_refs` IDs exist before appending (`ValueError` on broken links) and uses frozen dataclasses to prevent mutation.
+- **Deterministic deduplication:** A SHA-256 state fingerprint prevents Streamlit reruns from flooding the log unless data or policy thresholds change.
+- **Signal lifecycle:** Policy or data changes increment the iteration and mark prior unresolved questions `expired`; logging an improving scenario from the **What-If Simulator** marks that city's open signal `addressed` with a linked calculation reference.
+- **Interactive lineage tracer & export:** Walk any entry backward to its `strategy` root directly inside the **Audit Blackboard** tab and export JSON (`servicegate.stateful_blackboard.v1`) or CSV audit logs.
+
+---
+
+## IRYS Web-Platform Case Study & Benchmark
+
+Irys Web (`Free Preview`) does not expose self-serve API keys on the preview tier, so rather than simulating a fake API call, this repository pairs the local `StatefulBlackboard` architecture with a reproducible **IRYS Workbench extraction benchmark** on real FY26 Indian E2W filings ([Ather Energy Annual Report FY25–26](https://media.atherenergy.com/Annual-Report-FY-25-26.pdf) and [Ola Electric Q4 & FY26 Press Release](https://cdn.olaelectric.com/sites/evdp/pages/investor/financials/fy26/q4/Ola_Electric_Mobility_Limited_Press_Release_Q4_FY26_v2.pdf)).
+
+| Dimension | IRYS `Quick` Mode | IRYS `Thorough` Mode |
+| --- | --- | --- |
+| **Hallucination check** | Passed (`NOT_DISCLOSED` used honestly) | Passed (`NOT_DISCLOSED` used honestly) |
+| **Citation hygiene** | 5 refs listed; skipped `[4]`, generic section label | 7 refs listed (3 repeat one section); exact MD&A label |
+| **Strict numeric CSV compliance** | **Failed** — put `"nearly 1 (March 2026)"` in numeric `avg_tat_days` | **Passed** — kept `"NOT_DISCLOSED"` with caveat |
+| **ServiceGate validator result** | Caught & rejected by `clean_and_validate_df()` | Safe to flag as unscorable pending city-level CSV |
+
+Key finding: even high-discipline extraction of public corporate filings yields national totals and directional improvements (not city-level fleet load, workshop count, repair TAT, or ending parts pendency %). Full prompt, raw CSV outputs, and independent verification notes (including Ather's `₹60.35 cr` / `₹60.17 cr` schedule nuance and Ola's separate Q4 FY26 Shareholders' Letter `₹59 cr` warranty figure) are documented in [`docs/irys_benchmark.md`](docs/irys_benchmark.md).
+
+---
+
+## Sample Portfolio Results (Balanced Preset: `1,000` EVs/centre, Green `2.5d`, Amber `5.0d`)
+
+*Illustrative modeled 6-city dataset shipped with the app for zero-setup exploration.*
+
+| City | Service-Debt Score | Gate Status |
+| --- | --- | --- |
+| Lucknow | `78.5` | 🔴 RED — Pause Expansion |
+| Jaipur | `71.0` | 🔴 RED — Pause Expansion |
+| Pune | `52.0` | 🔴 RED — Pause Expansion |
+| Hyderabad | `36.9` | 🟡 AMBER — Hold & Expand Service |
+| Chennai | `27.1` | 🟢 GREEN — Scale |
+| Bengaluru | `23.7` | 🟢 GREEN — Scale |
+
+Quick sidebar policy presets (**Balanced**, **Growth**, **Strict**) shift the thresholds and re-evaluate every gate and blackboard iteration instantaneously.
+
+---
+
+## Expected CSV Schema
+
+Upload any UTF-8 CSV containing these five required columns (extra columns are safely ignored; blank city rows are dropped):
+
+```csv
+city,active_fleet,service_centres,avg_tat_days,parts_pendency_pct
+Bengaluru,42000,48,1.6,8
+Pune,31000,22,5.2,26
+```
+
+Validation rules enforced centrally in `src/data.py`:
+- Case-insensitive duplicate city names are rejected.
+- `active_fleet` (`>= 0`) and `service_centres` (`>= 1`) must be finite whole numbers.
+- `avg_tat_days` (`>= 0`) must be finite numeric.
+- `parts_pendency_pct` must be finite numeric between `0` and `100`.
+
+*(Direct callers of `src/scoring.py:compute_city_scores()` can still pass `service_centres = 0`; any city with active vehicles and zero workshops is automatically forced **RED** with a score floor of `60.0`.)*
+
+---
+
+## Run Locally & Verify Tests
+
+```bash
+git clone [https://github.com/kirankumarh993/servicegate.git](https://github.com/kirankumarh993/servicegate.git)
+cd servicegate
+python -m venv .venv
+source .venv/bin/activate  # On Windows: .venv\Scripts\activate
+pip install -r requirements.txt -r requirements-dev.txt
+streamlit run app.py
+```
+
+Run the exact checks enforced by GitHub Actions (`.github/workflows/ci.yml` on Python `3.13`):
+
+```bash
+python -m compileall -q app.py src tests
+python -m pytest -v
+```
+
+- **`tests/test_scoring.py` (10 tests):** schema checks, blank-row filtering, invalid/duplicate/infinite/fractional input rejection, Balanced/Growth/Strict presets, exact formula caps, TAT overrides, parts-pendency action wording (`< 15%` vs `>= 15%`), and zero-workshop `RED` floor.
+- **`tests/test_blackboard.py` (6 tests):** provenance chain validity, SHA-256 deduplication, simulation signal resolution, iteration bump + signal expiry on policy changes, zero-workshop / all-GREEN portfolios, and immutability / validation / JSON & DataFrame exports.
+
+---
+
+## Honest Limitations & Roadmap
+
+- **Illustrative default data:** The bundled 6-city dataset is modeled demo data, not live OEM telemetry.
+- **Session-scoped blackboard:** Audit state lives in `st.session_state` during a browser session; download the JSON or CSV log to persist across sessions.
+- **No external LLM API calls:** Because Irys preview access has no self-serve API key, there is no live API connector inside `app.py`.
+- **Planned v2:** Role-based Maker-Checker workflow (analyst draft vs. manager approval), optional long-context ingestion adapter once public API access opens, and database-backed audit logs.
+
+---
 
 ## Project Structure
+
 ```text
 servicegate/
-├── .streamlit/
-│   └── config.toml     # Custom theme palette
+├── .github/workflows/ci.yml   # GitHub Actions CI (syntax check + pytest on Python 3.13)
+├── docs/irys_benchmark.md     # Reproducible FY26 Ather vs. Ola IRYS extraction benchmark
 ├── src/
 │   ├── __init__.py
-│   ├── data.py         # Sample dataset, required columns & schema validation
-│   └── scoring.py      # Service-Debt formula, RAG gates & action advice
-├── app.py              # Streamlit UI, CSV validation, charts & What-If simulator
-├── requirements.txt    # Python dependencies (Streamlit >= 1.40.0)
-├── README.md
-└── LICENSE
+│   ├── data.py                # Sample dataset & centralized CSV validation
+│   ├── scoring.py             # 35/40/25 Service-Debt formula & R/A/G gate engine
+│   └── blackboard.py          # Append-only StatefulBlackboard with provenance & signals
+├── tests/
+│   ├── test_scoring.py        # 10 validation & scoring unit tests
+│   └── test_blackboard.py     # 6 blackboard provenance & lifecycle unit tests
+├── app.py                     # 5-tab Streamlit application
+├── requirements.txt           # Runtime deps (Streamlit Community Cloud)
+├── requirements-dev.txt       # Dev/test deps (pytest>=9.0.0)
+├── .gitignore
+├── LICENSE                    # MIT License
+└── README.md
+```
+
+## License
+
+Released under the [MIT License](LICENSE).
