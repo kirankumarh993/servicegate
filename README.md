@@ -7,6 +7,7 @@
 ![Tests: 16 passing](https://img.shields.io/badge/tests-16%20passing-brightgreen.svg)
 
 **Live App:** [servicegate-7duyz5rrb6qw8zeo45w3e2.streamlit.app](https://servicegate-7duyz5rrb6qw8zeo45w3e2.streamlit.app/)
+**Demo Video (1:37, narrated):** [Watch on Google Drive](https://drive.google.com/file/d/1t6MVQiRh5xx-x66OQEwqB_SeZb-i7kCy/view?usp=sharing)
 
 **ServiceGate** is an open-source Python & Streamlit decision-gate scorecard that tells EV operations, service, and growth teams whether a city's repair network can safely absorb more vehicle deliveries—before ramping sales.
 
