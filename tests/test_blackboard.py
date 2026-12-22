@@ -271,3 +271,16 @@ def test_record_extraction_audit_appends_provenance_and_deduplicates():
 
     # City open signals untouched
     assert bb.summary()["signals_by_status"]["open"] == open_before
+
+def test_swarms_bridge_export_preserves_entries_signals_and_supports():
+    from src.swarms_export import SWARMS_BRIDGE_SCHEMA, to_irys_swarms_snapshot
+
+    scored = _scored_sample()
+    bb = StatefulBlackboard()
+    bb.record_portfolio_evaluation(scored, 1000, 2.5, 5.0, "sample")
+
+    snap = to_irys_swarms_snapshot(bb)
+    assert snap["schema"] == SWARMS_BRIDGE_SCHEMA
+    assert len(snap["swarm"]["entries"]) == len(bb.entries)
+    assert len(snap["swarm"]["signals"]) == len(bb.signals)
+    assert any(item["supports"] for item in snap["swarm"]["entries"])

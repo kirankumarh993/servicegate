@@ -1,0 +1,490 @@
+{
+  "schema": "servicegate.irys_swarms_bridge.v1",
+  "source_schema": "servicegate.stateful_blackboard.v1",
+  "upstream_reference": "https://github.com/dl1683/irys-stateful-swarms",
+  "exported_at": "2026-12-22T19:55:19+00:00",
+  "task": {
+    "task_id": "servicegate-fy26-e2w-readiness",
+    "domain": "india-e2w-service-debt",
+    "corpus": [
+      "Ather Energy Annual Report FY25-26",
+      "Ola Electric Q4 FY26 Press Release"
+    ]
+  },
+  "summary": {
+    "iterations": 1,
+    "total_entries": 28,
+    "entries_by_type": {
+      "observation": 7,
+      "calculation": 7,
+      "analysis": 8,
+      "gap": 5,
+      "strategy": 1
+    },
+    "total_signals": 5,
+    "signals_by_status": {
+      "open": 4,
+      "addressed": 1,
+      "expired": 0
+    },
+    "provenance_links": 29
+  },
+  "swarm": {
+    "entries": [
+      {
+        "id": "e001",
+        "type": "strategy",
+        "scope": "PORTFOLIO",
+        "iteration": 0,
+        "content": "Evaluate 6 city/cities under guardrails: max 1000 EVs/centre, Green TAT <= 2.5d, Amber TAT <= 5.0d (weights 35/40/25).",
+        "supports": [],
+        "confidence": 1.0,
+        "worker": "seed_planner",
+        "source": "sample_fy26_demo",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e002",
+        "type": "observation",
+        "scope": "Lucknow",
+        "iteration": 0,
+        "content": "Lucknow input metrics: 16,800 active EVs, 9 service centre(s), 8.9d avg repair TAT, 41% parts pendency.",
+        "supports": [
+          "e001"
+        ],
+        "confidence": 1.0,
+        "worker": "data_ingestor",
+        "source": "sample_fy26_demo",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e003",
+        "type": "calculation",
+        "scope": "Lucknow",
+        "iteration": 0,
+        "content": "Lucknow fleet load = 1867 EVs/centre; composite Service-Debt Score = 78.5/100.",
+        "supports": [
+          "e002"
+        ],
+        "confidence": 1.0,
+        "worker": "scoring_engine",
+        "source": "sample_fy26_demo",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e004",
+        "type": "analysis",
+        "scope": "Lucknow",
+        "iteration": 0,
+        "content": "Lucknow gate decision: RED \u2014 Pause Expansion. Recommended action: Add ~8 service centre(s) and cut parts pendency below 15%.",
+        "supports": [
+          "e003"
+        ],
+        "confidence": 1.0,
+        "worker": "gate_evaluator",
+        "source": "sample_fy26_demo",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e005",
+        "type": "gap",
+        "scope": "Lucknow",
+        "iteration": 0,
+        "content": "Lucknow blockers: fleet load 1867 > target 1000/centre; TAT 8.9d > Amber limit 5.0d; parts pendency 41% >= 15% threshold.",
+        "supports": [
+          "e004"
+        ],
+        "confidence": 0.95,
+        "worker": "gate_evaluator",
+        "source": "sample_fy26_demo",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e006",
+        "type": "observation",
+        "scope": "Jaipur",
+        "iteration": 0,
+        "content": "Jaipur input metrics: 19,500 active EVs, 11 service centre(s), 7.8d avg repair TAT, 35% parts pendency.",
+        "supports": [
+          "e001"
+        ],
+        "confidence": 1.0,
+        "worker": "data_ingestor",
+        "source": "sample_fy26_demo",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e007",
+        "type": "calculation",
+        "scope": "Jaipur",
+        "iteration": 0,
+        "content": "Jaipur fleet load = 1773 EVs/centre; composite Service-Debt Score = 71.0/100.",
+        "supports": [
+          "e006"
+        ],
+        "confidence": 1.0,
+        "worker": "scoring_engine",
+        "source": "sample_fy26_demo",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e008",
+        "type": "analysis",
+        "scope": "Jaipur",
+        "iteration": 0,
+        "content": "Jaipur gate decision: RED \u2014 Pause Expansion. Recommended action: Add ~9 service centre(s) and cut parts pendency below 15%.",
+        "supports": [
+          "e007"
+        ],
+        "confidence": 1.0,
+        "worker": "gate_evaluator",
+        "source": "sample_fy26_demo",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e009",
+        "type": "gap",
+        "scope": "Jaipur",
+        "iteration": 0,
+        "content": "Jaipur blockers: fleet load 1773 > target 1000/centre; TAT 7.8d > Amber limit 5.0d; parts pendency 35% >= 15% threshold.",
+        "supports": [
+          "e008"
+        ],
+        "confidence": 0.95,
+        "worker": "gate_evaluator",
+        "source": "sample_fy26_demo",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e010",
+        "type": "observation",
+        "scope": "Pune",
+        "iteration": 0,
+        "content": "Pune input metrics: 31,000 active EVs, 22 service centre(s), 5.2d avg repair TAT, 26% parts pendency.",
+        "supports": [
+          "e001"
+        ],
+        "confidence": 1.0,
+        "worker": "data_ingestor",
+        "source": "sample_fy26_demo",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e011",
+        "type": "calculation",
+        "scope": "Pune",
+        "iteration": 0,
+        "content": "Pune fleet load = 1409 EVs/centre; composite Service-Debt Score = 52.0/100.",
+        "supports": [
+          "e010"
+        ],
+        "confidence": 1.0,
+        "worker": "scoring_engine",
+        "source": "sample_fy26_demo",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e012",
+        "type": "analysis",
+        "scope": "Pune",
+        "iteration": 0,
+        "content": "Pune gate decision: RED \u2014 Pause Expansion. Recommended action: Add ~9 service centre(s) and cut parts pendency below 15%.",
+        "supports": [
+          "e011"
+        ],
+        "confidence": 1.0,
+        "worker": "gate_evaluator",
+        "source": "sample_fy26_demo",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e013",
+        "type": "gap",
+        "scope": "Pune",
+        "iteration": 0,
+        "content": "Pune blockers: fleet load 1409 > target 1000/centre; TAT 5.2d > Amber limit 5.0d; parts pendency 26% >= 15% threshold.",
+        "supports": [
+          "e012"
+        ],
+        "confidence": 0.95,
+        "worker": "gate_evaluator",
+        "source": "sample_fy26_demo",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e014",
+        "type": "observation",
+        "scope": "Hyderabad",
+        "iteration": 0,
+        "content": "Hyderabad input metrics: 28,000 active EVs, 26 service centre(s), 3.4d avg repair TAT, 18% parts pendency.",
+        "supports": [
+          "e001"
+        ],
+        "confidence": 1.0,
+        "worker": "data_ingestor",
+        "source": "sample_fy26_demo",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e015",
+        "type": "calculation",
+        "scope": "Hyderabad",
+        "iteration": 0,
+        "content": "Hyderabad fleet load = 1077 EVs/centre; composite Service-Debt Score = 36.9/100.",
+        "supports": [
+          "e014"
+        ],
+        "confidence": 1.0,
+        "worker": "scoring_engine",
+        "source": "sample_fy26_demo",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e016",
+        "type": "analysis",
+        "scope": "Hyderabad",
+        "iteration": 0,
+        "content": "Hyderabad gate decision: AMBER \u2014 Hold & Expand Service. Recommended action: Add ~2 service centre(s) and cut parts pendency below 15%.",
+        "supports": [
+          "e015"
+        ],
+        "confidence": 1.0,
+        "worker": "gate_evaluator",
+        "source": "sample_fy26_demo",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e017",
+        "type": "gap",
+        "scope": "Hyderabad",
+        "iteration": 0,
+        "content": "Hyderabad blockers: fleet load 1077 > target 1000/centre; TAT 3.4d > Green limit 2.5d; parts pendency 18% >= 15% threshold.",
+        "supports": [
+          "e016"
+        ],
+        "confidence": 0.95,
+        "worker": "gate_evaluator",
+        "source": "sample_fy26_demo",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e018",
+        "type": "observation",
+        "scope": "Chennai",
+        "iteration": 0,
+        "content": "Chennai input metrics: 26,500 active EVs, 29 service centre(s), 2.1d avg repair TAT, 11% parts pendency.",
+        "supports": [
+          "e001"
+        ],
+        "confidence": 1.0,
+        "worker": "data_ingestor",
+        "source": "sample_fy26_demo",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e019",
+        "type": "calculation",
+        "scope": "Chennai",
+        "iteration": 0,
+        "content": "Chennai fleet load = 914 EVs/centre; composite Service-Debt Score = 27.1/100.",
+        "supports": [
+          "e018"
+        ],
+        "confidence": 1.0,
+        "worker": "scoring_engine",
+        "source": "sample_fy26_demo",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e020",
+        "type": "analysis",
+        "scope": "Chennai",
+        "iteration": 0,
+        "content": "Chennai gate decision: GREEN \u2014 Scale. Recommended action: Safe to increase marketing and dealer allocation.",
+        "supports": [
+          "e019"
+        ],
+        "confidence": 1.0,
+        "worker": "gate_evaluator",
+        "source": "sample_fy26_demo",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e021",
+        "type": "observation",
+        "scope": "Bengaluru",
+        "iteration": 0,
+        "content": "Bengaluru input metrics: 42,000 active EVs, 48 service centre(s), 1.6d avg repair TAT, 8% parts pendency.",
+        "supports": [
+          "e001"
+        ],
+        "confidence": 1.0,
+        "worker": "data_ingestor",
+        "source": "sample_fy26_demo",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e022",
+        "type": "calculation",
+        "scope": "Bengaluru",
+        "iteration": 0,
+        "content": "Bengaluru fleet load = 875 EVs/centre; composite Service-Debt Score = 23.7/100.",
+        "supports": [
+          "e021"
+        ],
+        "confidence": 1.0,
+        "worker": "scoring_engine",
+        "source": "sample_fy26_demo",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e023",
+        "type": "analysis",
+        "scope": "Bengaluru",
+        "iteration": 0,
+        "content": "Bengaluru gate decision: GREEN \u2014 Scale. Recommended action: Safe to increase marketing and dealer allocation.",
+        "supports": [
+          "e022"
+        ],
+        "confidence": 1.0,
+        "worker": "gate_evaluator",
+        "source": "sample_fy26_demo",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e024",
+        "type": "analysis",
+        "scope": "PORTFOLIO",
+        "iteration": 0,
+        "content": "Portfolio snapshot (iteration 0): 3 RED, 1 AMBER, 2 GREEN.",
+        "supports": [
+          "e005",
+          "e009",
+          "e013",
+          "e017"
+        ],
+        "confidence": 1.0,
+        "worker": "gate_evaluator",
+        "source": "sample_fy26_demo",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e025",
+        "type": "observation",
+        "scope": "BENCHMARK",
+        "iteration": 0,
+        "content": "Audited extraction CSV 'IRYS Workbench (Quick)' (2 row(s), 4 numeric cell(s), 5 NOT_DISCLOSED cell(s)).",
+        "supports": [],
+        "confidence": 1.0,
+        "worker": "extraction_auditor",
+        "source": "guardrail_lab:irys_quick",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e026",
+        "type": "calculation",
+        "scope": "BENCHMARK",
+        "iteration": 0,
+        "content": "Layer 1 strict numeric check: REJECTED (1 violation(s)). Layer 2 city-schema check: BLOCKED.",
+        "supports": [
+          "e025"
+        ],
+        "confidence": 1.0,
+        "worker": "schema_validator",
+        "source": "guardrail_lab:irys_quick",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e027",
+        "type": "gap",
+        "scope": "BENCHMARK",
+        "iteration": 0,
+        "content": "Strict CSV violation(s): Ola Electric.avg_tat_days='nearly 1 (March 2026)' (Non-numeric string breaks strict float parsing.) | City-gate block: Missing required column(s): **city, active_fleet**. | Audit caveat: Placed \"nearly 1 (March 2026)\" into numeric avg_tat_days; extracted Ather Cash Flow 60.35 cr only (missed FY25 60.17 cr & Note 17).",
+        "supports": [
+          "e026"
+        ],
+        "confidence": 0.95,
+        "worker": "guardrail_gate",
+        "source": "guardrail_lab:irys_quick",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "e028",
+        "type": "analysis",
+        "scope": "BENCHMARK",
+        "iteration": 0,
+        "content": "Guardrail verdict for 'IRYS Workbench (Quick)': REJECTED at Layer 1 (strict numeric typing failed) before scoring.",
+        "supports": [
+          "e027"
+        ],
+        "confidence": 1.0,
+        "worker": "guardrail_gate",
+        "source": "guardrail_lab:irys_quick",
+        "created_at": "2026-12-22T19:55:19+00:00"
+      }
+    ],
+    "signals": [
+      {
+        "id": "s001",
+        "type": "question",
+        "scope": "PORTFOLIO",
+        "question": "Which cities fail the scaling gate and what operational bottleneck blocks each?",
+        "priority": "high",
+        "status": "addressed",
+        "resolution_refs": [
+          "e024",
+          "e005",
+          "e009",
+          "e013",
+          "e017"
+        ],
+        "iteration_created": 0,
+        "updated_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "s002",
+        "type": "question",
+        "scope": "Lucknow",
+        "question": "What capacity/TAT/parts fix moves Lucknow from RED to AMBER?",
+        "priority": "high",
+        "status": "open",
+        "resolution_refs": [],
+        "iteration_created": 0,
+        "updated_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "s003",
+        "type": "question",
+        "scope": "Jaipur",
+        "question": "What capacity/TAT/parts fix moves Jaipur from RED to AMBER?",
+        "priority": "high",
+        "status": "open",
+        "resolution_refs": [],
+        "iteration_created": 0,
+        "updated_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "s004",
+        "type": "question",
+        "scope": "Pune",
+        "question": "What capacity/TAT/parts fix moves Pune from RED to AMBER?",
+        "priority": "high",
+        "status": "open",
+        "resolution_refs": [],
+        "iteration_created": 0,
+        "updated_at": "2026-12-22T19:55:19+00:00"
+      },
+      {
+        "id": "s005",
+        "type": "question",
+        "scope": "Hyderabad",
+        "question": "What capacity/TAT/parts fix moves Hyderabad from AMBER to GREEN?",
+        "priority": "medium",
+        "status": "open",
+        "resolution_refs": [],
+        "iteration_created": 0,
+        "updated_at": "2026-12-22T19:55:19+00:00"
+      }
+    ]
+  }
+}
