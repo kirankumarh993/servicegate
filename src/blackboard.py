@@ -4,26 +4,37 @@ Inspired by the persistent blackboard architecture in Irys Stateful Swarms
 (https://github.com/dl1683/irys-stateful-swarms): instead of discarding
 intermediate reasoning on every UI interaction, ServiceGate persists typed
 entries (observation, calculation, analysis, gap, strategy) and targeted
-signals (open / addressed / expired) with explicit upstream evidence links.
+signals (open / addressed / expired) with explicit upstream evidence links,
+and supports validated JSON snapshot export and reload across sessions.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import math
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
 import pandas as pd
 
+SCHEMA_VERSION = "servicegate.stateful_blackboard.v1"
+INSPIRED_BY_URL = "https://github.com/dl1683/irys-stateful-swarms"
 ALLOWED_ENTRY_TYPES = ("observation", "calculation", "analysis", "gap", "strategy")
 ALLOWED_SIGNAL_STATUSES = ("open", "addressed", "expired")
 ALLOWED_PRIORITIES = ("high", "medium", "low")
+_ID_SUFFIX_RE = re.compile(r"^[es](\d+)$")
 
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _extract_numeric_suffix(identifier: str) -> int:
+    match = _ID_SUFFIX_RE.match(identifier)
+    return int(match.group(1)) if match else 0
 
 
 def compute_state_fingerprint(
@@ -129,9 +140,13 @@ class StatefulBlackboard:
         self._entries: list[BlackboardEntry] = []
         self._signals: list[BlackboardSignal] = []
         self._entry_ids: set[str] = set()
+        self._signal_ids: set[str] = set()
+        self._next_entry_num: int = 1
+        self._next_signal_num: int = 1
         self._iteration: int = 0
         self._last_state_fingerprint: str | None = None
         self._seen_sim_keys: set[str] = set()
+        self._seen_extraction_keys: set[str] = set()
 
     @property
     def entries(self) -> tuple[BlackboardEntry, ...]:
@@ -161,13 +176,15 @@ class StatefulBlackboard:
             raise ValueError(
                 f"Invalid entry_type {entry_type!r}. Must be one of {ALLOWED_ENTRY_TYPES}."
             )
-        if not (0.0 <= confidence <= 1.0):
-            raise ValueError(f"confidence must be between 0.0 and 1.0, got {confidence}.")
+        conf = float(confidence)
+        if not (math.isfinite(conf) and 0.0 <= conf <= 1.0):
+            raise ValueError(f"confidence must be finite and between 0.0 and 1.0, got {confidence}.")
         missing_refs = [ref for ref in evidence_refs if ref not in self._entry_ids]
         if missing_refs:
             raise ValueError(f"Unknown evidence_refs: {missing_refs}")
 
-        entry_id = f"e{len(self._entries) + 1:03d}"
+        entry_id = f"e{self._next_entry_num:03d}"
+        self._next_entry_num += 1
         entry = BlackboardEntry(
             id=entry_id,
             entry_type=entry_type,
@@ -176,7 +193,7 @@ class StatefulBlackboard:
             content=content,
             source=source,
             worker=worker,
-            confidence=round(float(confidence), 2),
+            confidence=round(conf, 2),
             evidence_refs=tuple(evidence_refs),
         )
         self._entries.append(entry)
@@ -196,7 +213,8 @@ class StatefulBlackboard:
             raise ValueError(
                 f"Invalid priority {priority!r}. Must be one of {ALLOWED_PRIORITIES}."
             )
-        signal_id = f"s{len(self._signals) + 1:03d}"
+        signal_id = f"s{self._next_signal_num:03d}"
+        self._next_signal_num += 1
         signal = BlackboardSignal(
             id=signal_id,
             signal_type=signal_type,
@@ -209,6 +227,7 @@ class StatefulBlackboard:
             ),
         )
         self._signals.append(signal)
+        self._signal_ids.add(signal_id)
         return signal
 
     def update_signal(
@@ -471,6 +490,99 @@ class StatefulBlackboard:
                     )
         return True
 
+    def record_extraction_audit(
+        self,
+        run_key: str,
+        run_label: str,
+        csv_text: str,
+        audit_result: dict[str, Any],
+        caveat: str = "",
+    ) -> bool:
+        """Append a 2-layer AI extraction CSV guardrail audit without altering city signals."""
+        digest = hashlib.sha256(csv_text.strip().encode("utf-8")).hexdigest()[:12]
+        audit_key = f"{self._iteration}|{run_key}|{digest}"
+        if audit_key in self._seen_extraction_keys:
+            return False
+        self._seen_extraction_keys.add(audit_key)
+
+        obs = self.add_entry(
+            entry_type="observation",
+            city="BENCHMARK",
+            content=(
+                f"Audited extraction CSV '{run_label}' ({audit_result['row_count']} row(s), "
+                f"{audit_result['numeric_disclosed_count']} numeric cell(s), "
+                f"{audit_result['not_disclosed_count']} NOT_DISCLOSED cell(s))."
+            ),
+            source=f"guardrail_lab:{run_key}",
+            worker="extraction_auditor",
+            confidence=1.0,
+            iteration=self._iteration,
+        )
+
+        layer1_label = "PASS" if audit_result["strict_numeric_ok"] else "REJECTED"
+        layer2_label = "PASS" if audit_result["servicegate_city_ok"] else "BLOCKED"
+        calc = self.add_entry(
+            entry_type="calculation",
+            city="BENCHMARK",
+            content=(
+                f"Layer 1 strict numeric check: {layer1_label} "
+                f"({len(audit_result['violations'])} violation(s)). "
+                f"Layer 2 city-schema check: {layer2_label}."
+            ),
+            source=f"guardrail_lab:{run_key}",
+            worker="schema_validator",
+            confidence=1.0,
+            evidence_refs=(obs.id,),
+            iteration=self._iteration,
+        )
+
+        final_ref = calc.id
+        gap_parts: list[str] = []
+        if audit_result["violations"]:
+            viol_text = "; ".join(
+                f"{v['company']}.{v['column']}={v['value']!r} ({v['reason']})"
+                for v in audit_result["violations"]
+            )
+            gap_parts.append(f"Strict CSV violation(s): {viol_text}")
+        if not audit_result["servicegate_city_ok"] and audit_result["servicegate_city_error"]:
+            gap_parts.append(f"City-gate block: {audit_result['servicegate_city_error']}")
+        if caveat:
+            gap_parts.append(f"Audit caveat: {caveat}")
+
+        if gap_parts:
+            gap = self.add_entry(
+                entry_type="gap",
+                city="BENCHMARK",
+                content=" | ".join(gap_parts),
+                source=f"guardrail_lab:{run_key}",
+                worker="guardrail_gate",
+                confidence=0.95,
+                evidence_refs=(calc.id,),
+                iteration=self._iteration,
+            )
+            final_ref = gap.id
+
+        verdict = (
+            "REJECTED at Layer 1 (strict numeric typing failed) before scoring."
+            if not audit_result["strict_numeric_ok"]
+            else (
+                "PASSED Layer 1 strict numeric typing; held at Layer 2 pending city-level workshop data."
+                if not audit_result["servicegate_city_ok"]
+                else "PASSED both Layer 1 and Layer 2 validation."
+            )
+        )
+        self.add_entry(
+            entry_type="analysis",
+            city="BENCHMARK",
+            content=f"Guardrail verdict for '{run_label}': {verdict}",
+            source=f"guardrail_lab:{run_key}",
+            worker="guardrail_gate",
+            confidence=1.0,
+            evidence_refs=(final_ref,),
+            iteration=self._iteration,
+        )
+        return True
+
     def summary(self) -> dict[str, Any]:
         """Return compact counts of blackboard state for KPI cards and README proofs."""
         by_type = {t: 0 for t in ALLOWED_ENTRY_TYPES}
@@ -525,8 +637,14 @@ class StatefulBlackboard:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "schema": "servicegate.stateful_blackboard.v1",
-            "inspired_by": "https://github.com/dl1683/irys-stateful-swarms",
+            "schema": SCHEMA_VERSION,
+            "inspired_by": INSPIRED_BY_URL,
+            "meta": {
+                "current_iteration": self._iteration,
+                "last_state_fingerprint": self._last_state_fingerprint,
+                "seen_sim_keys": sorted(self._seen_sim_keys),
+                "seen_extraction_keys": sorted(self._seen_extraction_keys),
+            },
             "summary": self.summary(),
             "entries": [e.to_dict() for e in self._entries],
             "signals": [s.to_dict() for s in self._signals],
@@ -534,3 +652,133 @@ class StatefulBlackboard:
 
     def to_json(self) -> str:
         return json.dumps(self.to_dict(), indent=2)
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> StatefulBlackboard:
+        """Restore and validate a StatefulBlackboard from an exported v1 dict."""
+        if not isinstance(payload, dict):
+            raise ValueError("Blackboard snapshot must be a JSON object.")
+        if payload.get("schema") != SCHEMA_VERSION:
+            raise ValueError(
+                f"Unsupported schema {payload.get('schema')!r}. Expected {SCHEMA_VERSION!r}."
+            )
+
+        raw_entries = payload.get("entries")
+        raw_signals = payload.get("signals")
+        if not isinstance(raw_entries, list) or not isinstance(raw_signals, list):
+            raise ValueError("Snapshot must contain 'entries' and 'signals' lists.")
+
+        bb = cls()
+        max_entry_num = 0
+        max_iter_seen = 0
+
+        for idx, raw in enumerate(raw_entries, start=1):
+            if not isinstance(raw, dict):
+                raise ValueError(f"Entry #{idx} must be an object.")
+            entry_id = str(raw.get("id", "")).strip()
+            if not entry_id or entry_id in bb._entry_ids:
+                raise ValueError(f"Invalid or duplicate entry id: {entry_id!r}.")
+            entry_type = raw.get("entry_type")
+            if entry_type not in ALLOWED_ENTRY_TYPES:
+                raise ValueError(f"Invalid entry_type {entry_type!r} in entry {entry_id!r}.")
+            conf = float(raw.get("confidence", 1.0))
+            if not (math.isfinite(conf) and 0.0 <= conf <= 1.0):
+                raise ValueError(f"Invalid confidence {conf!r} in entry {entry_id!r}.")
+            iteration = int(raw.get("iteration", 0))
+            if iteration < 0:
+                raise ValueError(f"Negative iteration {iteration} in entry {entry_id!r}.")
+            refs_raw = raw.get("evidence_refs", [])
+            if not isinstance(refs_raw, list):
+                raise ValueError(f"evidence_refs must be a list in entry {entry_id!r}.")
+            refs = tuple(str(r) for r in refs_raw)
+            missing_refs = [r for r in refs if r not in bb._entry_ids]
+            if missing_refs:
+                raise ValueError(
+                    f"Entry {entry_id!r} references missing/future evidence_refs: {missing_refs}"
+                )
+
+            entry = BlackboardEntry(
+                id=entry_id,
+                entry_type=entry_type,
+                city=str(raw.get("city", "PORTFOLIO")).strip() or "PORTFOLIO",
+                iteration=iteration,
+                content=str(raw.get("content", "")),
+                source=str(raw.get("source", "snapshot")),
+                worker=str(raw.get("worker", "unknown")),
+                confidence=round(conf, 2),
+                evidence_refs=refs,
+                created_at=str(raw.get("created_at") or _utc_now_iso()),
+            )
+            bb._entries.append(entry)
+            bb._entry_ids.add(entry_id)
+            max_entry_num = max(max_entry_num, _extract_numeric_suffix(entry_id))
+            max_iter_seen = max(max_iter_seen, iteration)
+
+        max_signal_num = 0
+        for idx, raw in enumerate(raw_signals, start=1):
+            if not isinstance(raw, dict):
+                raise ValueError(f"Signal #{idx} must be an object.")
+            sig_id = str(raw.get("id", "")).strip()
+            if not sig_id or sig_id in bb._signal_ids:
+                raise ValueError(f"Invalid or duplicate signal id: {sig_id!r}.")
+            priority = raw.get("priority", "high")
+            if priority not in ALLOWED_PRIORITIES:
+                raise ValueError(f"Invalid priority {priority!r} in signal {sig_id!r}.")
+            status = raw.get("status", "open")
+            if status not in ALLOWED_SIGNAL_STATUSES:
+                raise ValueError(f"Invalid status {status!r} in signal {sig_id!r}.")
+            iter_created = int(raw.get("iteration_created", 0))
+            if iter_created < 0:
+                raise ValueError(f"Negative iteration_created {iter_created} in signal {sig_id!r}.")
+            res_raw = raw.get("resolution_refs", [])
+            if not isinstance(res_raw, list):
+                raise ValueError(f"resolution_refs must be a list in signal {sig_id!r}.")
+            res_refs = [str(r) for r in res_raw]
+            missing_res = [r for r in res_refs if r not in bb._entry_ids]
+            if missing_res:
+                raise ValueError(
+                    f"Signal {sig_id!r} references missing resolution_refs: {missing_res}"
+                )
+
+            created_at = str(raw.get("created_at") or _utc_now_iso())
+            signal = BlackboardSignal(
+                id=sig_id,
+                signal_type=str(raw.get("type", "question")),
+                city=str(raw.get("city", "PORTFOLIO")).strip() or "PORTFOLIO",
+                content=str(raw.get("content", "")),
+                priority=priority,
+                status=status,
+                resolution_refs=res_refs,
+                iteration_created=iter_created,
+                created_at=created_at,
+                updated_at=str(raw.get("updated_at") or created_at),
+            )
+            bb._signals.append(signal)
+            bb._signal_ids.add(sig_id)
+            max_signal_num = max(max_signal_num, _extract_numeric_suffix(sig_id))
+            max_iter_seen = max(max_iter_seen, iter_created)
+
+        meta = payload.get("meta")
+        if isinstance(meta, dict):
+            meta_iter = meta.get("current_iteration")
+            bb._iteration = max(max_iter_seen, int(meta_iter)) if meta_iter is not None else max_iter_seen
+            fp = meta.get("last_state_fingerprint")
+            bb._last_state_fingerprint = str(fp) if fp is not None else None
+            bb._seen_sim_keys = {str(k) for k in meta.get("seen_sim_keys", [])}
+            bb._seen_extraction_keys = {str(k) for k in meta.get("seen_extraction_keys", [])}
+        else:
+            bb._iteration = max_iter_seen
+            bb._last_state_fingerprint = None
+
+        bb._next_entry_num = max(max_entry_num + 1, len(bb._entries) + 1)
+        bb._next_signal_num = max(max_signal_num + 1, len(bb._signals) + 1)
+        return bb
+
+    @classmethod
+    def from_json(cls, raw_json: str) -> StatefulBlackboard:
+        """Parse and validate a StatefulBlackboard from a JSON string."""
+        try:
+            payload = json.loads(raw_json)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Invalid JSON snapshot: {exc}") from exc
+        return cls.from_dict(payload)

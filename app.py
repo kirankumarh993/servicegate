@@ -6,10 +6,14 @@ import streamlit as st
 
 from src.blackboard import ALLOWED_ENTRY_TYPES, StatefulBlackboard
 from src.data import (
+    BENCHMARK_RUN_FIXTURES,
     NUMERIC_COLUMNS,
     REQUIRED_COLUMNS,
+    audit_extraction_csv,
     clean_and_validate_df,
+    compute_upload_signature,
     load_sample_data,
+    read_csv_bytes,
 )
 from src.scoring import compute_city_scores
 
@@ -130,8 +134,12 @@ if "amber_tat" not in st.session_state:
     st.session_state.amber_tat = 5.0
 if "cities_df" not in st.session_state:
     st.session_state.cities_df = load_sample_data()
-if "last_uploaded_name" not in st.session_state:
-    st.session_state.last_uploaded_name = None
+if "last_uploaded_sig" not in st.session_state:
+    st.session_state.last_uploaded_sig = None
+if "last_bb_upload_sig" not in st.session_state:
+    st.session_state.last_bb_upload_sig = None
+if "bb_uploader_key" not in st.session_state:
+    st.session_state.bb_uploader_key = 0
 if "uploader_key" not in st.session_state:
     st.session_state.uploader_key = 0
 if "toast_msg" not in st.session_state:
@@ -147,7 +155,7 @@ if st.session_state.toast_msg:
 st.markdown(
     """
     <div class="sg-hero">
-        <span class="sg-badge">Open-Source EV Ops Tool · Stateful Audit</span>
+        <span class="sg-badge">ServiceGate v4.1 · Stateful Audit &amp; Guardrails</span>
         <h1>ServiceGate ⚡</h1>
         <p>Check whether a city's repair network can handle more EV deliveries — in 30 seconds. Explore sample cities, edit live, simulate fixes, and inspect the provenance-tracked Audit Blackboard.</p>
     </div>
@@ -229,9 +237,11 @@ with st.sidebar:
 
 # Handle CSV upload cleanly via shared validator in src.data
 if uploaded_file is not None:
-    if st.session_state.last_uploaded_name != uploaded_file.name:
+    raw_bytes = uploaded_file.getvalue()
+    upload_sig = compute_upload_signature(uploaded_file.name, raw_bytes)
+    if st.session_state.last_uploaded_sig != upload_sig:
         try:
-            uploaded_df = pd.read_csv(uploaded_file)
+            uploaded_df = read_csv_bytes(raw_bytes)
         except Exception:
             st.error("Could not read that file. Please upload a valid UTF-8 CSV file.")
             st.stop()
@@ -244,17 +254,24 @@ if uploaded_file is not None:
             st.stop()
 
         st.session_state.cities_df = cleaned_upload
-        st.session_state.last_uploaded_name = uploaded_file.name
+        st.session_state.last_uploaded_sig = upload_sig
     data_source_label = f"Uploaded file: {uploaded_file.name}"
 else:
-    if st.session_state.last_uploaded_name is not None:
+    if st.session_state.last_uploaded_sig is not None:
         st.session_state.cities_df = load_sample_data()
-        st.session_state.last_uploaded_name = None
+        st.session_state.last_uploaded_sig = None
     data_source_label = "Sample dataset (editable in the 'Edit / Add Cities' tab)"
 
 # Clean, guided tabs
-tab_dashboard, tab_edit, tab_whatif, tab_audit, tab_guide = st.tabs(
-    ["Dashboard & Actions", "Edit / Add Cities", "What-If Simulator", "Audit Blackboard", "How It Works"]
+tab_dashboard, tab_edit, tab_whatif, tab_guardrail, tab_audit, tab_guide = st.tabs(
+    [
+        "Dashboard & Actions",
+        "Edit / Add Cities",
+        "What-If Simulator",
+        "AI Guardrail Lab",
+        "Audit Blackboard",
+        "How It Works",
+    ]
 )
 
 # ---------------- TAB 2: EDIT / ADD / DELETE CITIES ----------------
@@ -274,7 +291,7 @@ with tab_edit:
         column_config={
             "city": st.column_config.TextColumn("City", required=True),
             "active_fleet": st.column_config.NumberColumn("Active Vehicles", min_value=0, step=500, format="%d"),
-            "service_centres": st.column_config.NumberColumn("Service Centres", min_value=1, step=1, format="%d"),
+            "service_centres": st.column_config.NumberColumn("Service Centres", min_value=0, step=1, format="%d", help="0 is allowed and forces RED (score floor 60.0) when active fleet > 0."),
             "avg_tat_days": st.column_config.NumberColumn("Avg Repair TAT (Days)", min_value=0.0, step=0.5),
             "parts_pendency_pct": st.column_config.NumberColumn("Parts Pendency (%)", min_value=0, max_value=100, step=1),
         },
@@ -292,6 +309,13 @@ with tab_edit:
         st.warning(
             f"Duplicate city name(s) detected: **{', '.join(dupes)}**. "
             "Keep one row per city so the What-If Simulator targets the right entry."
+        )
+
+    zero_ws_edit = valid_df[(valid_df["service_centres"] <= 0) & (valid_df["active_fleet"] > 0)]["city"].tolist()
+    if zero_ws_edit:
+        st.warning(
+            f"Zero-workshop alert for **{', '.join(zero_ws_edit)}**: active EVs with **0** service centres "
+            "automatically trigger **RED — Pause Expansion** with a minimum score floor of **60.0**."
         )
 
     st.session_state.cities_df = valid_df
@@ -319,7 +343,7 @@ with tab_edit:
         st.write("")
         if st.button("Reset Sample Data", use_container_width=True):
             st.session_state.cities_df = load_sample_data()
-            st.session_state.last_uploaded_name = None
+            st.session_state.last_uploaded_sig = None
             st.session_state.uploader_key += 1
             st.session_state.toast_msg = "Reset to the default 6 sample cities."
             st.rerun()
@@ -408,8 +432,17 @@ with tab_dashboard:
     st.info(
         f"**Executive Summary:** **{red_count} of {total_count}** cities are in **RED (high Service Debt)**, "
         f"**{amber_count}** in **AMBER**, and **{green_count}** in **GREEN (safe to scale)**. "
-        "Check the full-width **Recommended Actions** table below or open **Audit Blackboard** for full provenance."
+        "Check **Recommended Actions** below, replay real FY26 extraction failures in **AI Guardrail Lab**, or inspect **Audit Blackboard** for provenance."
     )
+
+    zero_ws_cities = results[
+        (results["service_centres"] <= 0) & (results["active_fleet"] > 0)
+    ]["city"].tolist()
+    if zero_ws_cities:
+        st.warning(
+            f"**Zero-workshop alert:** **{', '.join(zero_ws_cities)}** has active vehicles with **0** service centres — "
+            "forced to **RED — Pause Expansion** (score floor **60.0**)."
+        )
 
     # Filter & search controls
     fcol1, fcol2 = st.columns([1.2, 1])
@@ -607,7 +640,7 @@ with tab_whatif:
     sim_df = pd.DataFrame([{
         "city": sim_city,
         "active_fleet": row["active_fleet"],
-        "service_centres": max(1, int(row["service_centres"]) + extra_centres),
+        "service_centres": max(0, int(row["service_centres"]) + extra_centres),
         "avg_tat_days": round(max(0.0, float(row["avg_tat_days"]) - tat_improvement), 2),
         "parts_pendency_pct": max(0.0, float(row["parts_pendency_pct"]) - parts_improvement),
     }])
@@ -642,6 +675,8 @@ with tab_whatif:
 
     if after_gate.startswith("RED"):
         reasons = []
+        if int(after_row["service_centres"]) <= 0 and int(after_row["active_fleet"]) > 0:
+            reasons.append("there are **0** service centres for an active fleet (zero-workshop RED floor)")
         if after_score >= 60:
             reasons.append(f"Service-Debt Score ({after_score:.1f}) is still **≥ 60**")
         if after_tat > amber_tat_limit:
@@ -694,7 +729,102 @@ with tab_whatif:
         else:
             st.toast("This exact scenario is already recorded in the current iteration.", icon="ℹ️")
 
-# ---------------- TAB 4: AUDIT BLACKBOARD ----------------
+# ---------------- TAB 4: AI GUARDRAIL LAB ----------------
+with tab_guardrail:
+    st.subheader("AI Guardrail Lab — Replay Real FY26 Extraction Runs")
+    st.caption(
+        "Watch ServiceGate's two-layer validation catch real CSV typing failures from the "
+        "n = 1 prompt, 2-filing FY26 case study (`docs/irys_benchmark.md`) — 5 runs across "
+        "IRYS Workbench, ChatGPT, and Gemini."
+    )
+
+    fixture_keys = list(BENCHMARK_RUN_FIXTURES.keys())
+    selected_fixture_key = st.selectbox(
+        "Load a real benchmark extraction CSV (or edit the text below to test your own)",
+        options=fixture_keys,
+        format_func=lambda k: BENCHMARK_RUN_FIXTURES[k]["label"],
+        key="gl_fixture_select",
+    )
+    selected_fixture = BENCHMARK_RUN_FIXTURES[selected_fixture_key]
+
+    st.info(
+        f"**Tool:** {selected_fixture['tool']}  \n"
+        f"**Input mode:** {selected_fixture['input_mode']}  \n"
+        f"**Independent audit note:** {selected_fixture['caveat']}"
+    )
+
+    csv_input = st.text_area(
+        "Raw extraction CSV payload (editable)",
+        value=selected_fixture["csv"],
+        height=120,
+        key=f"gl_csv_{selected_fixture_key}",
+        help="Edit cells (for example, replace '~1' with 'NOT_DISCLOSED') to re-run validation live.",
+    )
+
+    audit_res = audit_extraction_csv(csv_input)
+
+    gk1, gk2, gk3, gk4 = st.columns(4)
+    gk1.metric("Layer 1: Strict CSV", "PASS" if audit_res["strict_numeric_ok"] else "REJECTED")
+    gk2.metric("Numeric Cells", str(audit_res["numeric_disclosed_count"]))
+    gk3.metric("NOT_DISCLOSED Cells", str(audit_res["not_disclosed_count"]))
+    gk4.metric("Layer 2: City Gate", "PASS" if audit_res["servicegate_city_ok"] else "BLOCKED")
+
+    if not audit_res["preview_df"].empty:
+        st.markdown("**Parsed Raw Table (strings preserved verbatim before typing)**")
+        st.dataframe(audit_res["preview_df"], use_container_width=True, hide_index=True)
+
+    if audit_res["strict_numeric_ok"]:
+        st.success(
+            "**Layer 1 PASSED:** Every numeric column contains either a finite non-negative number "
+            "or the exact `NOT_DISCLOSED` sentinel."
+        )
+    else:
+        st.error(
+            f"**Layer 1 REJECTED:** Found **{len(audit_res['violations'])}** schema/typing violation(s) "
+            "that would break strict float parsing downstream."
+        )
+        st.dataframe(pd.DataFrame(audit_res["violations"]), use_container_width=True, hide_index=True)
+
+    if audit_res["servicegate_city_ok"]:
+        st.success("**Layer 2 PASSED:** Input satisfies ServiceGate's city-level schema and bounds.")
+    else:
+        st.warning(
+            f"**Layer 2 BLOCKED (`clean_and_validate_df()`):** {audit_res['servicegate_city_error']}  \n"
+            "Even strictly typed national OEM filings cannot be auto-scored as city-level readiness rows "
+            "without workshop-level `city`, `active_fleet`, `service_centres`, `avg_tat_days`, and `parts_pendency_pct` exports."
+        )
+
+    if st.button(
+        "Log Guardrail Audit to Audit Blackboard",
+        type="primary",
+        help="Appends observation -> calculation -> gap (if any) -> analysis entries to the Audit Blackboard.",
+    ):
+        is_edited = csv_input.strip() != selected_fixture["csv"].strip()
+        run_key = f"{selected_fixture_key}_edited" if is_edited else selected_fixture_key
+        run_label = (
+            f"{selected_fixture['tool']} (edited)"
+            if is_edited
+            else selected_fixture["tool"]
+        )
+        logged = blackboard.record_extraction_audit(
+            run_key=run_key,
+            run_label=run_label,
+            csv_text=csv_input,
+            audit_result=audit_res,
+            caveat="" if is_edited else selected_fixture["caveat"],
+        )
+        if logged:
+            st.toast(f"Logged guardrail audit for **{run_label}** to the Audit Blackboard.", icon="✅")
+        else:
+            st.toast("This exact extraction audit is already recorded in the current iteration.", icon="ℹ️")
+
+    st.caption(
+        "Scope note: This reproduces an **n = 1 prompt, 2-filing case study** (Ather Energy FY25–26 AR & "
+        "Ola Electric Q4 & FY26 PR), not a generalizable statistical AI benchmark. Full tables and "
+        "Ather Note 17 reconciliation live in `docs/irys_benchmark.md`."
+    )
+
+# ---------------- TAB 5: AUDIT BLACKBOARD ----------------
 with tab_audit:
     st.subheader("Stateful Audit Blackboard")
     st.caption(
@@ -844,6 +974,45 @@ with tab_audit:
             )
 
     st.divider()
+    st.markdown("**Resume a Saved Audit Snapshot (JSON)**")
+    st.caption(
+        "Streamlit Community Cloud resets session memory on page refresh or 12-hour sleep. "
+        "Upload a previously downloaded `servicegate_blackboard_audit.json` file to continue the audit chain."
+    )
+    bb_upload = st.file_uploader(
+        "Upload saved blackboard JSON snapshot",
+        type=["json"],
+        key=f"bb_uploader_{st.session_state.bb_uploader_key}",
+        help="Validates schema `servicegate.stateful_blackboard.v1`, IDs, and every evidence/resolution reference.",
+    )
+    if bb_upload is not None:
+        bb_bytes = bb_upload.getvalue()
+        bb_sig = compute_upload_signature(bb_upload.name, bb_bytes)
+        if st.session_state.last_bb_upload_sig != bb_sig:
+            try:
+                loaded_bb = StatefulBlackboard.from_json(bb_bytes.decode("utf-8-sig"))
+            except Exception as exc:
+                st.error(f"Could not load blackboard snapshot: {exc}")
+            else:
+                st.session_state.blackboard = loaded_bb
+                st.session_state.last_bb_upload_sig = bb_sig
+                for widget_key in (
+                    "bb_sig_filter",
+                    "bb_type_filter",
+                    "bb_city_filter",
+                    "bb_iter_filter",
+                    "bb_trace_id",
+                ):
+                    st.session_state.pop(widget_key, None)
+                loaded_sum = loaded_bb.summary()
+                st.session_state.toast_msg = (
+                    f"Resumed snapshot: {loaded_sum['total_entries']} entries & "
+                    f"{loaded_sum['total_signals']} signals."
+                )
+                st.rerun()
+    elif st.session_state.last_bb_upload_sig is not None:
+        st.session_state.last_bb_upload_sig = None
+
     ex1, ex2, ex3 = st.columns([1.2, 1.2, 1])
     with ex1:
         st.download_button(
@@ -873,10 +1042,12 @@ with tab_audit:
                 "bb_trace_id",
             ):
                 st.session_state.pop(widget_key, None)
+            st.session_state.last_bb_upload_sig = None
+            st.session_state.bb_uploader_key += 1
             st.session_state.toast_msg = "Audit Blackboard reset — current state re-recorded as iteration 0."
             st.rerun()
 
-# ---------------- TAB 5: HOW IT WORKS ----------------
+# ---------------- TAB 6: HOW IT WORKS ----------------
 with tab_guide:
     st.subheader("How ServiceGate Scores a City")
     st.markdown(
@@ -890,15 +1061,19 @@ with tab_guide:
         **Gate Rules**
         - **🟢 GREEN — Scale:** Score `< 35` *and* TAT ≤ your Green limit. Safe to expand marketing and dealers.
         - **🟡 AMBER — Hold & Expand Service:** Score `< 60` *and* TAT ≤ your Amber limit. Add workshop capacity before ramping sales.
-        - **🔴 RED — Pause Expansion:** Score `≥ 60` *or* TAT exceeds your Amber limit. Fix repair bottlenecks first.
+        - **🔴 RED — Pause Expansion:** Score `≥ 60`, TAT exceeds your Amber limit, *or* `service_centres == 0` with `active_fleet > 0` (score floor `60.0`).
+        - *Note:* `35 / 40 / 25`, the `10`-day TAT cap, and the `60.0` zero-workshop floor are transparent configurable heuristic defaults, not empirically fitted weights.
+
+        **AI Guardrail Lab (`src/data.py`)**
+        - Replays the 5 real FY26 extraction runs (`docs/irys_benchmark.md`) through Layer 1 strict numeric typing (catching `"nearly 1 (March 2026)"` and `"~1"`) and Layer 2 city-schema gating (`clean_and_validate_df()`).
 
         **Stateful Audit Blackboard (Architecture)**
         - Modeled on the persistent blackboard pattern in [Irys Stateful Swarms](https://github.com/dl1683/irys-stateful-swarms) (`src/blackboard.py`).
-        - Stores immutable typed entries (`strategy`, `observation`, `calculation`, `analysis`, `gap`) with verified `evidence_refs` links and SHA-256 deduplication across reruns.
+        - Stores immutable typed entries (`strategy`, `observation`, `calculation`, `analysis`, `gap`) with verified `evidence_refs` links, SHA-256 deduplication across reruns, and validated JSON snapshot export + reload (`servicegate.stateful_blackboard.v1`).
         - Tracks targeted `question` signals from `open` → `addressed` (via logged What-If scenarios) or `expired` (when policy rules or city inputs change).
 
-        **Future v2 Enterprise Roadmap**
-        - Role-based access control (Analyst draft vs. TL/Manager approval queue / Maker-Checker workflow), anomaly validation, and database-backed audit logs.
+        **Planned v5 Enterprise Roadmap**
+        - Role-based access control (Analyst draft vs. TL/Manager approval queue / Maker-Checker workflow), optional long-context ingestion adapter once public API access opens, and database-backed audit logs.
         """
     )
     st.caption(f"Expected CSV columns: `{', '.join(REQUIRED_COLUMNS)}`")

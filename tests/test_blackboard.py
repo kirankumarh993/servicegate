@@ -10,7 +10,11 @@ from src.blackboard import (
     StatefulBlackboard,
     compute_state_fingerprint,
 )
-from src.data import load_sample_data
+from src.data import (
+    BENCHMARK_RUN_FIXTURES,
+    audit_extraction_csv,
+    load_sample_data,
+)
 from src.scoring import compute_city_scores
 
 
@@ -142,6 +146,7 @@ def test_validation_immutability_and_exports():
         lambda: bb.add_entry("invalid", "Pune", "x", "test", "worker"),
         lambda: bb.add_entry("observation", "Pune", "x", "test", "worker", confidence=1.2),
         lambda: bb.add_entry("observation", "Pune", "x", "test", "worker", confidence=-0.1),
+        lambda: bb.add_entry("observation", "Pune", "x", "test", "worker", confidence=float("nan")),
         lambda: bb.add_entry("analysis", "Pune", "x", "test", "worker", evidence_refs=("e999",)),
         lambda: bb.add_signal("Pune", "Fix?", priority="critical"),
         lambda: bb.update_signal("s001", "addressed"),
@@ -171,3 +176,98 @@ def test_validation_immutability_and_exports():
     assert len(payload["signals"]) == 1
     assert len(bb.entries_dataframe()) == 1
     assert len(bb.signals_dataframe()) == 1
+
+
+def test_json_and_dict_round_trip_preserves_state_and_dedup():
+    scored_balanced = _scored_sample(1000, 2.5, 5.0)
+    bb = StatefulBlackboard()
+    bb.record_portfolio_evaluation(scored_balanced, 1000, 2.5, 5.0, "sample")
+
+    lucknow_before = scored_balanced[scored_balanced["city"] == "Lucknow"].iloc[0]
+    to_amber = pd.Series({"service_debt_score": 48.0, "gate_status": "AMBER — Hold & Expand Service"})
+    assert bb.record_simulation("Lucknow", lucknow_before, to_amber, 4, 4.5, 15) is True
+
+    raw_json = bb.to_json()
+    restored = StatefulBlackboard.from_json(raw_json)
+    assert restored.summary() == bb.summary()
+    assert restored.current_iteration == bb.current_iteration
+    assert [e.to_dict() for e in restored.entries] == [e.to_dict() for e in bb.entries]
+    assert [s.to_dict() for s in restored.signals] == [s.to_dict() for s in bb.signals]
+
+    # Exact same portfolio and simulation must still deduplicate after reload
+    assert restored.record_portfolio_evaluation(scored_balanced, 1000, 2.5, 5.0, "sample") is False
+    assert restored.record_simulation("Lucknow", lucknow_before, to_amber, 4, 4.5, 15) is False
+
+    # Policy change increments iteration without ID collisions and expires prior open signals
+    scored_growth = _scored_sample(1250, 3.5, 6.5)
+    assert restored.record_portfolio_evaluation(scored_growth, 1250, 3.5, 6.5, "sample") is True
+    assert restored.current_iteration == 1
+    all_ids = [e.id for e in restored.entries]
+    assert len(all_ids) == len(set(all_ids))
+
+
+def test_from_dict_rejects_invalid_schema_or_broken_refs():
+    # Invalid JSON
+    try:
+        StatefulBlackboard.from_json("{broken")
+        raise AssertionError("Expected ValueError")
+    except ValueError:
+        pass
+
+    bad_payloads = [
+        {"schema": "other.v1", "entries": [], "signals": []},
+        {"schema": "servicegate.stateful_blackboard.v1", "entries": "nope", "signals": []},
+        {
+            "schema": "servicegate.stateful_blackboard.v1",
+            "entries": [{"id": "e001", "entry_type": "bogus", "city": "Pune", "iteration": 0, "content": "x", "source": "s", "worker": "w", "confidence": 1.0, "evidence_refs": []}],
+            "signals": [],
+        },
+        {
+            "schema": "servicegate.stateful_blackboard.v1",
+            "entries": [{"id": "e001", "entry_type": "strategy", "city": "Pune", "iteration": 0, "content": "x", "source": "s", "worker": "w", "confidence": 1.0, "evidence_refs": ["e999"]}],
+            "signals": [],
+        },
+        {
+            "schema": "servicegate.stateful_blackboard.v1",
+            "entries": [{"id": "e001", "entry_type": "strategy", "city": "Pune", "iteration": 0, "content": "x", "source": "s", "worker": "w", "confidence": 1.0, "evidence_refs": []}],
+            "signals": [{"id": "s001", "type": "question", "city": "Pune", "content": "?", "priority": "high", "status": "open", "resolution_refs": ["e999"], "iteration_created": 0}],
+        },
+    ]
+    for payload in bad_payloads:
+        try:
+            StatefulBlackboard.from_dict(payload)
+            raise AssertionError(f"Expected ValueError for {payload}")
+        except ValueError:
+            pass
+
+    # Legacy v1 snapshot without 'meta' loads cleanly
+    legacy = {
+        "schema": "servicegate.stateful_blackboard.v1",
+        "entries": [{"id": "e005", "entry_type": "strategy", "city": "PORTFOLIO", "iteration": 2, "content": "Legacy", "source": "s", "worker": "w", "confidence": 1.0, "evidence_refs": []}],
+        "signals": [],
+    }
+    bb_legacy = StatefulBlackboard.from_dict(legacy)
+    assert bb_legacy.current_iteration == 2
+    next_entry = bb_legacy.add_entry("observation", "Pune", "New", "s", "w", evidence_refs=("e005",))
+    assert next_entry.id == "e006"
+
+
+def test_record_extraction_audit_appends_provenance_and_deduplicates():
+    scored = _scored_sample()
+    bb = StatefulBlackboard()
+    bb.record_portfolio_evaluation(scored, 1000, 2.5, 5.0, "sample")
+    open_before = bb.summary()["signals_by_status"]["open"]
+
+    quick = BENCHMARK_RUN_FIXTURES["irys_quick"]
+    quick_res = audit_extraction_csv(quick["csv"])
+    assert bb.record_extraction_audit("irys_quick", quick["tool"], quick["csv"], quick_res, quick["caveat"]) is True
+    # Repeat call deduplicates
+    assert bb.record_extraction_audit("irys_quick", quick["tool"], quick["csv"], quick_res, quick["caveat"]) is False
+
+    bench_entries = [e for e in bb.entries if e.city == "BENCHMARK"]
+    assert [e.entry_type for e in bench_entries] == ["observation", "calculation", "gap", "analysis"]
+    assert "nearly 1 (March 2026)" in bench_entries[2].content
+    assert "REJECTED at Layer 1" in bench_entries[3].content
+
+    # City open signals untouched
+    assert bb.summary()["signals_by_status"]["open"] == open_before

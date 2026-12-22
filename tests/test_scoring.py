@@ -1,12 +1,16 @@
-"""Unit tests for ServiceGate data validation and scoring logic."""
+"""Unit tests for ServiceGate data validation, extraction guardrails, and scoring."""
 
 import pandas as pd
 
 from src.data import (
+    BENCHMARK_RUN_FIXTURES,
     NUMERIC_COLUMNS,
     REQUIRED_COLUMNS,
+    audit_extraction_csv,
     clean_and_validate_df,
+    compute_upload_signature,
     load_sample_data,
+    read_csv_bytes,
     validate_csv,
 )
 from src.scoring import compute_city_scores
@@ -94,11 +98,11 @@ def test_clean_and_validate_df_rejects_bad_inputs():
         _, err = clean_and_validate_df(pd.DataFrame([{**base, col: float("inf")}]))
         assert err is not None and "infinite" in err
 
-    # Bounds and whole-number rules
+    # Bounds and whole-number rules (service_centres == 0 is now allowed; negatives rejected)
     bad_cases = [
         ("active_fleet", -1, "negative"),
         ("active_fleet", 1000.5, "whole numbers"),
-        ("service_centres", 0, "at least **1**"),
+        ("service_centres", -1, "negative"),
         ("service_centres", 2.5, "whole numbers"),
         ("avg_tat_days", -0.5, "negative"),
         ("parts_pendency_pct", -1, "between **0** and **100**"),
@@ -116,6 +120,84 @@ def test_clean_and_validate_df_rejects_bad_inputs():
     assert err is None
     assert cleaned["active_fleet"].dtype == int
     assert cleaned["service_centres"].dtype == int
+
+
+def test_clean_and_validate_df_allows_zero_service_centres():
+    raw = pd.DataFrame([
+        {
+            "city": "ZeroHub",
+            "active_fleet": 1200,
+            "service_centres": 0,
+            "avg_tat_days": 1.0,
+            "parts_pendency_pct": 5,
+        }
+    ])
+    cleaned, err = clean_and_validate_df(raw)
+    assert err is None
+    assert cleaned is not None
+    assert cleaned.iloc[0]["service_centres"] == 0
+    assert cleaned["service_centres"].dtype == int
+
+    scored = compute_city_scores(cleaned).iloc[0]
+    assert scored["service_debt_score"] >= 60.0
+    assert scored["gate_status"].startswith("RED")
+
+
+def test_compute_upload_signature_detects_same_filename_changes():
+    sig_a = compute_upload_signature("cities.csv", b"city,active_fleet\nPune,1000\n")
+    sig_b = compute_upload_signature("cities.csv", b"city,active_fleet\nPune,2000\n")
+    sig_a_repeat = compute_upload_signature("cities.csv", b"city,active_fleet\nPune,1000\n")
+    assert sig_a == sig_a_repeat
+    assert sig_a != sig_b
+    assert sig_a.startswith("cities.csv:")
+
+
+def test_read_csv_bytes_handles_utf8_bom():
+    bom_csv = (
+        "\ufeffcity,active_fleet,service_centres,avg_tat_days,parts_pendency_pct\n"
+        "Mysuru,5000,0,1.5,10\n"
+    ).encode("utf-8")
+    raw_df = read_csv_bytes(bom_csv)
+    cleaned, err = clean_and_validate_df(raw_df)
+    assert err is None
+    assert cleaned is not None
+    assert list(cleaned.columns) == REQUIRED_COLUMNS
+    assert cleaned.iloc[0]["city"] == "Mysuru"
+    assert cleaned.iloc[0]["service_centres"] == 0
+
+
+def test_audit_extraction_csv_replays_real_benchmark_fixtures():
+    quick = audit_extraction_csv(BENCHMARK_RUN_FIXTURES["irys_quick"]["csv"])
+    assert quick["strict_numeric_ok"] is False
+    assert len(quick["violations"]) == 1
+    assert quick["violations"][0]["column"] == "avg_tat_days"
+    assert quick["violations"][0]["value"] == "nearly 1 (March 2026)"
+    assert quick["servicegate_city_ok"] is False
+
+    chatgpt = audit_extraction_csv(BENCHMARK_RUN_FIXTURES["chatgpt_pdf"]["csv"])
+    assert chatgpt["strict_numeric_ok"] is False
+    assert len(chatgpt["violations"]) == 1
+    assert chatgpt["violations"][0]["column"] == "avg_tat_days"
+    assert chatgpt["violations"][0]["value"] == "~1"
+    assert chatgpt["servicegate_city_ok"] is False
+
+    for key, expected_nd in [("irys_thorough", 6), ("gemini_url", 6), ("gemini_pdf", 6)]:
+        res = audit_extraction_csv(BENCHMARK_RUN_FIXTURES[key]["csv"])
+        assert res["strict_numeric_ok"] is True, f"{key} should pass Layer 1"
+        assert res["not_disclosed_count"] == expected_nd
+        assert res["numeric_disclosed_count"] == 4
+        assert res["servicegate_city_ok"] is False
+        assert "Missing required column" in (res["servicegate_city_error"] or "")
+
+    # Bad custom inputs caught cleanly
+    bad_empty = audit_extraction_csv("   ")
+    assert bad_empty["strict_numeric_ok"] is False
+    bad_inf = audit_extraction_csv(
+        "company,fy26_units,service_centres,avg_tat_days,parts_pendency_pct,warranty_cost_cr\n"
+        "TestOEM,100,10,inf,-2,\n"
+    )
+    assert bad_inf["strict_numeric_ok"] is False
+    assert len(bad_inf["violations"]) == 3
 
 
 def test_balanced_preset_sample_gates_and_sorting():
