@@ -26,7 +26,7 @@ India's electric two-wheeler (E2W) category hit a scale inflection in 2026, maki
 
 - **Market scale & momentum:** India recorded **1,401,663** E2W retail registrations in FY26 (+21.8% YoY vs. 1,150,000 in FY25) per [Vahan / Marqstats](https://marqstats.com/reports/india-electric-scooter-motorcycle-market/), then reached **2,022,219** units across Jan–Nov 2026 (+50.7% above full-year 2025, including 223,556 units in Nov 2026, ~+79% YoY) per [Vahan / Autofy](https://autofystore.com/blogs/featured-blogs/electric-two-wheeler-sales-november-2026-brand-wise-india). The electric scooter & motorcycle market is valued at **USD 3.9 billion in 2025** and projected to reach **USD 14.6 billion by 2030 (30.25% CAGR)** per [Marqstats](https://marqstats.com/reports/india-electric-scooter-motorcycle-market/).
 - **Primary-filing proof of Service Debt:**
-  - **Ather Energy (FY26):** Grew volumes **69% YoY to 262,942 units** (FY25: 155,394), expanded authorised service centres **277 → 548** (and experience centres **351 → 700**), and booked **₹60.35 crore** in warranty costs (FY25: ₹60.17 crore) ([Annual Report FY25–26](https://media.atherenergy.com/Annual-Report-FY-25-26.pdf)).
+  - **Ather Energy (FY26):** Grew volumes **69% YoY to 262,942 units** (FY25: 155,394), expanded authorised service centres **277 → 548** (and experience centres **351 → 700**), and reported **₹60.35 crore** in Cash Flow warranty cost (FY25: ₹60.17 crore) alongside a **₹146.17 crore** closing Note 17 warranty provision (`₹30.21 cr` non-current + `₹115.96 cr` current) ([Annual Report FY25–26](https://media.atherenergy.com/Annual-Report-FY-25-26.pdf)).
   - **Ola Electric (FY26):** Delivered **173,794 units** in FY26 (20,256 in Q4 FY26), then executed a service reset—cutting average turnaround time **88%** (~9 days in Oct 2025 → nearly 1 day in Mar 2026), backlog **14 → 6 days**, parts pendency **−69%** (Oct–Apr), and lifting same-day closures to nearly **87%** ([Q4 & FY26 Press Release](https://cdn.olaelectric.com/sites/evdp/pages/investor/financials/fy26/q4/Ola_Electric_Mobility_Limited_Press_Release_Q4_FY26_v2.pdf), [Autocar Pro](https://www.autocarpro.in/news/ola-electric-calls-fy26-a-reset-year-bets-on-volume-recovery-in-fy27-132712)). Over H1 2026 (Jan–Jun), Ola's registrations fell **44.1% YoY** (118,032 → 65,999; market share 18.6% → 6.8%) while TVS, Bajaj, Ather, and Hero captured **95.6%** of incremental industry registrations ([IndusEV](https://www.indusev.com/news/ola-electric-is-changing-how-it-sells-scooters-why-the-dealer-move-matters-after-its-market-share-slide/)).
 - **Why this matters:** OEM disclosures report national totals, hiding overloaded workshops at the city level. ServiceGate acts as a pre-expansion gate *before* Service Debt turns into multi-day backlogs and lost market share.
 
@@ -80,9 +80,11 @@ CSV Upload / Live Editor / Sample Data
 
 ---
 
-## IRYS Web-Platform Case Study & Benchmark
+## IRYS Web-Platform Case Study & 3-Tool Benchmark
 
-Irys Web (`Free Preview`) does not expose self-serve API keys on the preview tier, so rather than simulating a fake API call, this repository pairs the local `StatefulBlackboard` architecture with a reproducible **IRYS Workbench extraction benchmark** on real FY26 Indian E2W filings ([Ather Energy Annual Report FY25–26](https://media.atherenergy.com/Annual-Report-FY-25-26.pdf) and [Ola Electric Q4 & FY26 Press Release](https://cdn.olaelectric.com/sites/evdp/pages/investor/financials/fy26/q4/Ola_Electric_Mobility_Limited_Press_Release_Q4_FY26_v2.pdf)).
+Irys Web (`Free Preview`) does not expose self-serve API keys on the preview tier, so rather than simulating a fake API call, this repository pairs the local `StatefulBlackboard` architecture with a reproducible **cross-tool extraction benchmark** on real FY26 Indian E2W filings ([Ather Energy Annual Report FY25–26](https://media.atherenergy.com/Annual-Report-FY-25-26.pdf) and [Ola Electric Q4 & FY26 Press Release](https://cdn.olaelectric.com/sites/evdp/pages/investor/financials/fy26/q4/Ola_Electric_Mobility_Limited_Press_Release_Q4_FY26_v2.pdf)).
+
+### IRYS Workbench: `Quick` vs. `Thorough`
 
 | Dimension | IRYS `Quick` Mode | IRYS `Thorough` Mode |
 | --- | --- | --- |
@@ -91,7 +93,18 @@ Irys Web (`Free Preview`) does not expose self-serve API keys on the preview tie
 | **Strict numeric CSV compliance** | **Failed** — put `"nearly 1 (March 2026)"` in numeric `avg_tat_days` | **Passed** — kept `"NOT_DISCLOSED"` with caveat |
 | **ServiceGate validator result** | Caught & rejected by `clean_and_validate_df()` | Safe to flag as unscorable pending city-level CSV |
 
-Key finding: even high-discipline extraction of public corporate filings yields national totals and directional improvements (not city-level fleet load, workshop count, repair TAT, or ending parts pendency %). Full prompt, raw CSV outputs, and independent verification notes (including Ather's `₹60.35 cr` / `₹60.17 cr` schedule nuance and Ola's separate Q4 FY26 Shareholders' Letter `₹59 cr` warranty figure) are documented in [`docs/irys_benchmark.md`](docs/irys_benchmark.md).
+### 3-Tool Cross-Comparison (Same Prompt & Two FY26 Filings, Dec 22, 2026)
+
+| Dimension | IRYS `Quick` | IRYS `Thorough` | ChatGPT | Gemini (URL/snippet read)* |
+| --- | --- | --- | --- | --- |
+| **Hallucination check** | Passed (`NOT_DISCLOSED`) | Passed (`NOT_DISCLOSED`) | Passed (`NOT_DISCLOSED`) | Passed (`NOT_DISCLOSED`; flagged unread pages) |
+| **Strict numeric CSV compliance** | **Failed** (`"nearly 1 (March 2026)"`) | **Passed** (`NOT_DISCLOSED`) | **Failed** (`~1` in `avg_tat_days`) | **Passed** (`NOT_DISCLOSED` for Ola; `60.35` for Ather) |
+| **Ather warranty basis accuracy** | Cash Flow `60.35` only (missed FY25 `60.17` & Note 17) | Cash Flow `60.35` only (missed FY25 `60.17` & Note 17) | Note 17 `+65.09` / `−66.77` / closing `146.17` (missed `+6.39`, `−0.54` & Cash Flow `60.35`) | Cash Flow `60.35` (`FY25: 60.17`), **but** missed `₹115.96 cr` current provision (**79.3%** of `146.17`) |
+| **ServiceGate validator verdict** | Rejected by `clean_and_validate_df()` | Safe (unscorable) | Rejected by `clean_and_validate_df()` | Safe (`60.35` accepted pending basis review) |
+
+*\*Gemini ran via linked URLs (no direct PDF upload) and disclosed PDF rendering truncation after Ather PDF p. 5, falling back to document-scoped snippets.*
+
+Key finding: even high-discipline extraction of public corporate filings yields national totals and directional improvements (not city-level fleet load, workshop count, repair TAT, or ending parts pendency %), and **2 of 4 runs broke strict CSV typing** in the same column (`avg_tat_days`). Full prompt, raw CSV outputs, independent verification notes (clarifying Ather's Cash Flow `₹60.35 cr` FY26 vs. `₹60.17 cr` FY25 warranty cost alongside Note 17's `₹146.17 cr` closing provision, plus Ola's separate Q4 FY26 Shareholders' Letter `₹59 cr` figure), and the complete 3-tool scorecard are documented in [`docs/irys_benchmark.md`](docs/irys_benchmark.md).
 
 ---
 
@@ -172,7 +185,7 @@ servicegate/
 ├── .devcontainer/             # Dev container configuration
 ├── .github/workflows/ci.yml   # GitHub Actions CI (hash-locked install, syntax check & pytest on Python 3.13)
 ├── .streamlit/                # Streamlit theme & UI configuration
-├── docs/irys_benchmark.md     # Reproducible FY26 Ather vs. Ola IRYS extraction benchmark
+├── docs/irys_benchmark.md     # Reproducible FY26 Ather vs. Ola 3-tool extraction benchmark
 ├── src/
 │   ├── __init__.py
 │   ├── data.py                # Sample dataset & centralized CSV validation
