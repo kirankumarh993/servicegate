@@ -148,7 +148,7 @@ Validation rules enforced centrally in `src/data.py`:
 ## Run Locally & Verify Tests
 
 ```bash
-git clone [https://github.com/kirankumarh993/servicegate.git](https://github.com/kirankumarh993/servicegate.git)
+git clone https://github.com/kirankumarh993/servicegate.git
 cd servicegate
 python -m venv .venv
 source .venv/bin/activate  # On Windows: .venv\Scripts\activate
