@@ -4,11 +4,11 @@
 [![CI](https://github.com/kirankumarh993/servicegate/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kirankumarh993/servicegate/actions/workflows/ci.yml)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)
-![Tests: 16 passing](https://img.shields.io/badge/tests-16%20passing-brightgreen.svg)
+![Tests: 24 passing](https://img.shields.io/badge/tests-24%20passing-brightgreen.svg)
 
 **Live App:** [servicegate-7duyz5rrb6qw8zeo45w3e2.streamlit.app](https://servicegate-7duyz5rrb6qw8zeo45w3e2.streamlit.app/)  
 **Demo Video (1:37, narrated):** [Watch on LinkedIn](https://lnkd.in/p/dDYqUUZb) · [Backup on Google Drive](https://drive.google.com/file/d/1t6MVQiRh5xx-x66OQEwqB_SeZb-i7kCy/view?usp=sharing)  
-**Release:** [ServiceGate v4.0](https://github.com/kirankumarh993/servicegate/releases/tag/v4.0)
+**Release:** ServiceGate v4.1 (bridge & guardrail updates on `main`)
 
 **ServiceGate** is an open-source Python & Streamlit decision-gate scorecard that tells EV operations, service, and growth teams whether a city's repair network can safely absorb more vehicle deliveries—before ramping sales.
 
@@ -70,7 +70,7 @@ CSV Upload / Live Editor / Sample Data
    Targeted signals (open → addressed / expired) · verified evidence_refs
               │
               ▼
-   app.py  (5-Tab Streamlit UI)
+   app.py  (6-Tab Streamlit UI)
    Dashboard & Actions │ Edit / Add Cities │ What-If Simulator │ Audit Blackboard │ How It Works
 ```
 
@@ -179,6 +179,11 @@ python -m pytest -v
 
 ---
 
+## Irys Stateful Swarms Bridge (`v4.1`)
+
+- **Adapter:** `src/swarms_export.py` (`to_irys_swarms_snapshot`, `to_irys_swarms_json`) exports `servicegate.stateful_blackboard.v1` entries, signals, `supports` provenance links, and `BENCHMARK` guardrail audits into the `servicegate.irys_swarms_bridge.v1` envelope.
+- **Sample artifact:** `docs/artifacts/irys_swarms_sample.json` (generated from the 6-city sample portfolio + IRYS Quick Mode audit).
+
 ## Project Structure
 
 ```text
@@ -186,16 +191,20 @@ servicegate/
 ├── .devcontainer/             # Dev container configuration
 ├── .github/workflows/ci.yml   # GitHub Actions CI (hash-locked install, syntax check & pytest on Python 3.13)
 ├── .streamlit/                # Streamlit theme & UI configuration
-├── docs/irys_benchmark.md     # Reproducible FY26 Ather vs. Ola 5-run (3-tool) case study
+├── docs/
+│   ├── artifacts/
+│   │   └── irys_swarms_sample.json  # Sample FY26 bridge snapshot export
+│   └── irys_benchmark.md      # Reproducible FY26 Ather vs. Ola 5-run (3-tool) case study
 ├── src/
 │   ├── __init__.py
 │   ├── data.py                # Sample dataset & centralized CSV validation
 │   ├── scoring.py             # 35/40/25 Service-Debt formula & R/A/G gate engine
-│   └── blackboard.py          # Append-only StatefulBlackboard with provenance & signals
+│   ├── blackboard.py          # Append-only StatefulBlackboard with provenance & signals
+│   └── swarms_export.py       # Irys Stateful Swarms JSON bridge adapter
 ├── tests/
 │   ├── test_scoring.py        # 10 validation & scoring unit tests
 │   └── test_blackboard.py     # 6 blackboard provenance & lifecycle unit tests
-├── app.py                     # 5-tab Streamlit application
+├── app.py                     # 6-tab Streamlit application
 ├── requirements.txt           # Runtime deps (Streamlit Community Cloud)
 ├── requirements-dev.txt       # Dev/test deps (pytest>=9.0.0)
 ├── requirements-ci.lock       # SHA-256 hash-locked CI dependency lockfile (972 hashes)
