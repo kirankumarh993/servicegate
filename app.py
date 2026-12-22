@@ -132,8 +132,10 @@ if "green_tat" not in st.session_state:
     st.session_state.green_tat = 2.5
 if "amber_tat" not in st.session_state:
     st.session_state.amber_tat = 5.0
-if "cities_df" not in st.session_state:
-    st.session_state.cities_df = load_sample_data()
+if "editor_base_df" not in st.session_state:
+    st.session_state.editor_base_df = load_sample_data()
+if "city_editor_key" not in st.session_state:
+    st.session_state.city_editor_key = 0
 if "last_uploaded_sig" not in st.session_state:
     st.session_state.last_uploaded_sig = None
 if "last_bb_upload_sig" not in st.session_state:
@@ -253,13 +255,15 @@ if uploaded_file is not None:
             )
             st.stop()
 
-        st.session_state.cities_df = cleaned_upload
+        st.session_state.editor_base_df = cleaned_upload
         st.session_state.last_uploaded_sig = upload_sig
+        st.session_state.city_editor_key += 1
     data_source_label = f"Uploaded file: {uploaded_file.name}"
 else:
     if st.session_state.last_uploaded_sig is not None:
-        st.session_state.cities_df = load_sample_data()
+        st.session_state.editor_base_df = load_sample_data()
         st.session_state.last_uploaded_sig = None
+        st.session_state.city_editor_key += 1
     data_source_label = "Sample dataset (editable in the 'Edit / Add Cities' tab)"
 
 # Clean, guided tabs
@@ -283,11 +287,11 @@ with tab_edit:
     )
 
     edited_df = st.data_editor(
-        st.session_state.cities_df,
+        st.session_state.editor_base_df,
         num_rows="dynamic",
         use_container_width=True,
         hide_index=True,
-        key="city_editor",
+        key=f"city_editor_{st.session_state.city_editor_key}",
         column_config={
             "city": st.column_config.TextColumn("City", required=True),
             "active_fleet": st.column_config.NumberColumn("Active Vehicles", min_value=0, step=500, format="%d"),
@@ -303,6 +307,9 @@ with tab_edit:
         (cleaned_df["city"] != "")
         & (~cleaned_df["city"].str.lower().isin(["none", "nan"]))
     ].dropna(subset=NUMERIC_COLUMNS).reset_index(drop=True)
+    if not valid_df.empty:
+        valid_df["active_fleet"] = valid_df["active_fleet"].round().astype(int)
+        valid_df["service_centres"] = valid_df["service_centres"].round().astype(int)
 
     dupes = valid_df["city"].str.lower()[valid_df["city"].str.lower().duplicated()].unique().tolist()
     if dupes:
@@ -318,7 +325,7 @@ with tab_edit:
             "automatically trigger **RED — Pause Expansion** with a minimum score floor of **60.0**."
         )
 
-    st.session_state.cities_df = valid_df
+    # Keep editor_base_df unchanged on normal edits to avoid the data_editor feedback loop.
 
     st.divider()
     st.subheader("Remove a City or Clean Blank Rows")
@@ -335,20 +342,22 @@ with tab_edit:
         st.write("")
         st.write("")
         if st.button("Remove City", type="secondary", use_container_width=True, disabled=(len(city_options) == 0)):
-            st.session_state.cities_df = valid_df[valid_df["city"] != city_to_remove].reset_index(drop=True)
+            st.session_state.editor_base_df = valid_df[valid_df["city"] != city_to_remove].reset_index(drop=True)
+            st.session_state.city_editor_key += 1
             st.session_state.toast_msg = f"Removed **{city_to_remove}** from the city list."
             st.rerun()
     with dcol3:
         st.write("")
         st.write("")
         if st.button("Reset Sample Data", use_container_width=True):
-            st.session_state.cities_df = load_sample_data()
+            st.session_state.editor_base_df = load_sample_data()
             st.session_state.last_uploaded_sig = None
             st.session_state.uploader_key += 1
+            st.session_state.city_editor_key += 1
             st.session_state.toast_msg = "Reset to the default 6 sample cities."
             st.rerun()
 
-working_df = st.session_state.cities_df.copy()
+working_df = valid_df.copy()
 if working_df.empty:
     with tab_dashboard:
         st.warning("Add at least one city in the **Edit / Add Cities** tab to view scores.")
