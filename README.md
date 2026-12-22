@@ -8,6 +8,7 @@
 
 **Live App:** [servicegate-7duyz5rrb6qw8zeo45w3e2.streamlit.app](https://servicegate-7duyz5rrb6qw8zeo45w3e2.streamlit.app/)
 **Demo Video (1:37, narrated):** [Watch on Google Drive](https://drive.google.com/file/d/1t6MVQiRh5xx-x66OQEwqB_SeZb-i7kCy/view?usp=sharing)
+**Release:** [ServiceGate v4.0](https://github.com/kirankumarh993/servicegate/releases/tag/v4.0)
 
 **ServiceGate** is an open-source Python & Streamlit decision-gate scorecard that tells EV operations, service, and growth teams whether a city's repair network can safely absorb more vehicle deliveries—before ramping sales.
 
@@ -18,6 +19,16 @@ Built as the open-source companion implementation to **Challenge 01 (*The Servic
 ## Why ServiceGate?
 
 When EV brands scale deliveries faster than workshop capacity, they accumulate compounding **Service Debt**: rising repair turnaround times (TAT), parts backlogs, and eroding customer trust. Most dashboards only report damage after it happens. ServiceGate sits *upstream* as a pre-expansion safety valve—converting city-level fleet size, workshop count, repair TAT, and spare-parts pendency into a transparent **0–100 Service-Debt Score** and an actionable **Red / Amber / Green scaling gate**.
+
+### Market Context & Opportunity Sizing (India E2W, 2026)
+
+India's electric two-wheeler (E2W) category hit a scale inflection in 2026, making service-network capacity a core growth constraint rather than a back-office metric:
+
+- **Market scale & momentum:** India logged **1,401,663** E2W registrations in FY26 (+21.8% YoY vs. 1,150,000 in FY25; ~6.5% of two-wheelers) per [Vahan / Marqstats](https://marqstats.com/reports/india-electric-scooter-motorcycle-market/), then reached **2,022,219** units across Jan–Nov 2026 (+50.7% above full-year 2025, including 223,556 units in Nov 2026, +79.2% YoY) per [Vahan / Autofy](https://autofystore.com/blogs/featured-blogs/electric-two-wheeler-sales-november-2026-brand-wise-india). The electric scooter & motorcycle market is projected to reach **USD 14.6 billion by 2030 (30.25% CAGR, 2026–2030)** per [Marqstats](https://marqstats.com/reports/india-electric-scooter-motorcycle-market/).
+- **Primary-filing proof of Service Debt:**
+  - **Ather Energy (FY26):** Grew volumes **69% YoY to 262,942 units** (FY25: 155,394), doubled service centres **277 → 548** (plus 700 experience centres), and booked **₹60.35 crore** in warranty costs (FY25: ₹60.17 crore) ([Annual Report FY25–26](https://media.atherenergy.com/Annual-Report-FY-25-26.pdf), [NSE FY26 Release](https://nsearchives.nseindia.com/corporate/ATHERENERGY_04052026121057_SEintimationpressrelease.pdf)).
+  - **Ola Electric (FY26):** Delivered **173,794 units** in FY26 (20,256 in Q4 FY26), then executed an aggressive service reset—cutting average turnaround time **88%** (from ~9 days), backlog **14 → 6 days**, parts pendency **−69%** (Oct–Apr), and lifting same-day closures to ~**87%** ([Q4 & FY26 Press Release](https://cdn.olaelectric.com/sites/evdp/pages/investor/financials/fy26/q4/Ola_Electric_Mobility_Limited_Press_Release_Q4_FY26_v2.pdf), [Autocar Pro](https://www.autocarpro.in/news/ola-electric-calls-fy26-a-reset-year-bets-on-volume-recovery-in-fy27-132712)). Over H1 2026 (Jan–Jun), Ola's registrations fell **44.1% YoY** (118,032 → 65,999; market share 18.6% → 6.8%) while TVS, Bajaj, Ather, and Hero captured **95.6%** of incremental industry registrations ([IndusEV](https://www.indusev.com/news/ola-electric-is-changing-how-it-sells-scooters-why-the-dealer-move-matters-after-its-market-share-slide/)).
+- **Why this matters:** OEM disclosures report national totals, hiding overloaded workshops at the city level. ServiceGate acts as a pre-expansion gate *before* Service Debt turns into multi-day backlogs and lost market share.
 
 ### Core Scoring Formula (Weights: 35 / 40 / 25)
 
@@ -141,6 +152,7 @@ python -m pytest -v
 
 - **`tests/test_scoring.py` (10 tests):** schema checks, blank-row filtering, invalid/duplicate/infinite/fractional input rejection, Balanced/Growth/Strict presets, exact formula caps, TAT overrides, parts-pendency action wording (`< 15%` vs `>= 15%`), and zero-workshop `RED` floor.
 - **`tests/test_blackboard.py` (6 tests):** provenance chain validity, SHA-256 deduplication, simulation signal resolution, iteration bump + signal expiry on policy changes, zero-workshop / all-GREEN portfolios, and immutability / validation / JSON & DataFrame exports.
+- **CI Supply-Chain & Quality Gates:** GitHub Actions runs with `contents: read`, concurrency cancellation, and a 5-minute timeout, installing from SHA-256 hash-locked `requirements-ci.lock` (`972` hashes) via `pip install --require-hashes --only-binary :all:`. PR #1 passed the SonarCloud Quality Gate with `0` New issues, `0` Security Hotspots, and `0.0%` Duplication on New Code.
 
 ---
 
@@ -149,7 +161,7 @@ python -m pytest -v
 - **Illustrative default data:** The bundled 6-city dataset is modeled demo data, not live OEM telemetry.
 - **Session-scoped blackboard:** Audit state lives in `st.session_state` during a browser session; download the JSON or CSV log to persist across sessions.
 - **No external LLM API calls:** Because Irys preview access has no self-serve API key, there is no live API connector inside `app.py`.
-- **Planned v2:** Role-based Maker-Checker workflow (analyst draft vs. manager approval), optional long-context ingestion adapter once public API access opens, and database-backed audit logs.
+- **Planned v5:** Role-based Maker-Checker workflow (analyst draft vs. manager approval), optional long-context ingestion adapter once public API access opens, and database-backed audit logs.
 
 ---
 
@@ -157,7 +169,9 @@ python -m pytest -v
 
 ```text
 servicegate/
-├── .github/workflows/ci.yml   # GitHub Actions CI (syntax check + pytest on Python 3.13)
+├── .devcontainer/             # Dev container configuration
+├── .github/workflows/ci.yml   # GitHub Actions CI (hash-locked install, syntax check & pytest on Python 3.13)
+├── .streamlit/                # Streamlit theme & UI configuration
 ├── docs/irys_benchmark.md     # Reproducible FY26 Ather vs. Ola IRYS extraction benchmark
 ├── src/
 │   ├── __init__.py
@@ -170,6 +184,7 @@ servicegate/
 ├── app.py                     # 5-tab Streamlit application
 ├── requirements.txt           # Runtime deps (Streamlit Community Cloud)
 ├── requirements-dev.txt       # Dev/test deps (pytest>=9.0.0)
+├── requirements-ci.lock       # SHA-256 hash-locked CI dependency lockfile (972 hashes)
 ├── .gitignore
 ├── LICENSE                    # MIT License
 └── README.md
