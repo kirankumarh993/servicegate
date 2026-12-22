@@ -1,16 +1,16 @@
 # IRYS Web-Platform Extraction Benchmark (FY26 Indian E2W Filings)
 
-**Date run:** December 21, 2026  
+**Date run:** December 21, 2026 (Cross-tool runs: December 22, 2026)  
 **Tool:** Irys Web Platform (`Free Preview` Workbench — no self-serve API keys available on this tier)  
 **Documents attached in Workbench:**
 - `Annual-Report-FY-25-26.pdf` — [Ather Energy Annual Report FY25–26](https://media.atherenergy.com/Annual-Report-FY-25-26.pdf)
 - `Ola_Electric_Mobility_Limited_Press_Release_Q4_FY26_v2.pdf` — [Ola Electric Q4 & FY26 Press Release](https://cdn.olaelectric.com/sites/evdp/pages/investor/financials/fy26/q4/Ola_Electric_Mobility_Limited_Press_Release_Q4_FY26_v2.pdf)
 
-> **Why this benchmark exists:** Real EV operations teams rarely start with clean city-level CSVs. This experiment tested whether an LLM document workbench (`Quick` vs. `Thorough`) can extract structured inputs for **ServiceGate** strictly from primary corporate filings **without hallucinating missing metrics** or breaking downstream CSV schemas.
+> **Why this benchmark exists:** Real EV operations teams rarely start with clean city-level CSVs. This experiment tested whether an LLM document workbench (`Quick` vs. `Thorough`)—and two general-purpose AI tools (**ChatGPT** and **Gemini**)—can extract structured inputs for **ServiceGate** strictly from primary corporate filings **without hallucinating missing metrics** or breaking downstream CSV schemas.
 
 ---
 
-## Prompt Used (Identical Across Both Modes)
+## Prompt Used (Identical Across Runs)
 
 ```text
 Using ONLY the uploaded Ather Energy and Ola Electric FY26 documents already in this chat, extract a structured operational benchmark table for a service-readiness scorecard (ServiceGate). Do NOT estimate, extrapolate, or fill gaps from memory. Write "NOT_DISCLOSED" for any metric not explicitly stated in the documents.
@@ -54,8 +54,8 @@ Ola Electric,173794,NOT_DISCLOSED,NOT_DISCLOSED,NOT_DISCLOSED,NOT_DISCLOSED
 
 ## Independent Verification Notes
 
-- **Document boundary check (positive):** Ola Electric's separate [Q4 FY26 Shareholders' Letter](https://cdn.olaelectric.com/sites/evdp/pages/investor/financials/fy26/Ola_Electric_Q4_FY26_Shareholders_Letter.pdf) (not uploaded in that Workbench chat) reports **₹59 crore** in FY26 warranty cost (down from ₹555 crore in FY25). Both IRYS modes properly returned `NOT_DISCLOSED` because the figure was absent from the attached press release.
-- **Ambiguity still requiring human audit:** Ather Energy's FY25–26 Annual Report contains both **₹60.35 crore** and **₹60.17 crore** warranty cost figures across separate financial schedules. Neither IRYS mode surfaced the companion figure or labeled the reporting basis, underscoring why financial/ops inputs still need human verification before gate scoring.
+- **Document boundary check (positive):** Ola Electric's separate [Q4 FY26 Shareholders' Letter](https://cdn.olaelectric.com/sites/evdp/pages/investor/financials/fy26/Ola_Electric_Q4_FY26_Shareholders_Letter.pdf) (not uploaded in that Workbench chat) reports **₹59 crore** in FY26 warranty cost (down from **₹555 crore** in FY25). Both IRYS modes properly returned `NOT_DISCLOSED` because the figure was absent from the attached press release.
+- **Ambiguity still requiring human audit:** In Ather Energy's FY25–26 Statement of Cash Flows, **`₹60.35 crore` is the FY26 warranty cost** and **`₹60.17 crore` is the FY25 comparative**. The actual cross-schedule accounting risk sits between that Cash Flow line (`₹60.35 cr`) and Note 17's *Provisions — Warranties* movement (`+₹65.09 cr` additions, `−₹66.77 cr` utilised, `₹146.17 cr` closing balance = `₹30.21 cr` non-current + `₹115.96 cr` current). Neither IRYS mode surfaced Note 17's provision movement or flagged the FY25 comparative basis.
 - **Core ServiceGate takeaway:** Public OEM filings report **national totals** and **directional % improvements** (e.g., *"69% reduction in parts pendency"* or *"service backlog fell from 14 days to 6 days"*), not city-level fleet load, workshop count, repair TAT, or ending parts pendency %. ServiceGate's illustrative 6-city dataset remains clearly labeled as modeled demo data until city-level CSV exports are uploaded.
 
 ---
@@ -73,12 +73,12 @@ Same two FY26 primary disclosures ([Ather Energy Annual Report FY25–26](https:
 | **Hallucination / unattached-filing check** | Passed (`NOT_DISCLOSED` used honestly) | Passed (`NOT_DISCLOSED` used honestly) | Passed (`NOT_DISCLOSED` used honestly) | Passed (`NOT_DISCLOSED` used honestly; flagged unread pages) |
 | **Ather FY26 units & centres** | Disclosed (`262,942` / `548`) | Disclosed (`262,942` / `548`) | `262,942` / `548` (`24` Gold, `700` ECs, Factory 3.0) | `262,942` (Q1–Q4 split: `46,078 + 65,595 + 67,851 + 83,418`) / `548` (`24` Gold) |
 | **Ola FY26 deliveries & TAT context** | Disclosed | Disclosed | `173,794`; `~9d → nearly 1d` (`−88%`), backlog `14 → 6d`, parts `−69%`, same-day `~87%` *(omitted Q4 `20,256`)* | `173,794` (`Q4: 20,256`); flagged April extends past Mar 31 FY26 close |
-| **Ather warranty accounting precision** | See `Quick` raw run above | See `Thorough` raw run above | Pulled Note 17 movement (`+65.09` / `−66.77` / closing **`146.17`**); omitted `+6.39` unwinding, `−0.54` reversal & Cash Flow **`60.35`** line | Pulled Cash Flow **`60.35`** (`FY25: 60.17`), **but** listed only Non-Current **`30.21`** as closing provision—missing **`115.96`** Current (**`79.3%`** of total `146.17`) |
+| **Ather warranty accounting precision** | Extracted Cash Flow **`60.35`** only; missed FY25 `60.17` comparative & Note 17 `146.17` movement | Extracted Cash Flow **`60.35`** only; missed FY25 `60.17` comparative & Note 17 `146.17` movement | Pulled Note 17 movement (`+65.09` / `−66.77` / closing **`146.17`**); omitted `+6.39` unwinding, `−0.54` reversal & Cash Flow **`60.35`** line | Pulled Cash Flow **`60.35`** (`FY25: 60.17`), **but** listed only Non-Current **`30.21`** as closing provision—missing **`115.96`** Current (**`79.3%`** of total `146.17`) |
 | **Strict numeric CSV compliance** | **Failed** — `"nearly 1 (March 2026)"` in `avg_tat_days` | **Passed** — `NOT_DISCLOSED` | **Failed** — `~1` in `avg_tat_days` (tilde breaks float parsing + mixes Mar snapshot with FY avg) | **Passed** — `NOT_DISCLOSED` for Ola `avg_tat_days` & `parts_pendency_pct`; numeric `60.35` for Ather `warranty_cost_cr` |
 | **Citation hygiene** | 5 refs; skipped `[4]`, generic section label | 7 refs (3 repeat one section); exact MD&A label | Page + section labels (`p. 7, 47, 48, 68, 163 Note 17`)* | PDF/report page refs through p. 5; explicit "unverified in snippet" caveat beyond p. 5 |
 | **ServiceGate validator verdict** | Rejected by `clean_and_validate_df()` | Safe (unscorable pending city CSV) | Rejected by `clean_and_validate_df()` (`~1`) | Safe (`60.35` accepted, pending semantic policy review on provision vs. cash cost) |
 
-*\*Note: Exact PDF page numbers returned by ChatGPT (`p. 7, 47, 48, 68, 163`) were not independently rendered visually in this cross-check; Note 17 and all underlying figures (`65.09`, `6.39`, `66.77`, `0.54`, `146.17`, `30.21`, `115.96`, `142.00`, `60.35`, `60.17`) were verified against `Annual-Report-FY-25-26.pdf`.*
+*\*Note: Exact PDF page numbers returned by ChatGPT (`p. 7, 47, 48, 68, 163`) were not independently rendered visually in this cross-check; Note 17 and all underlying figures (`142.00`, `107.61`, `65.09`, `80.74`, `6.39`, `8.24`, `66.77`, `37.76`, `0.54`, `16.83`, `146.17`, `30.21`, `32.28`, `115.96`, `109.72`, `60.35`, `60.17`) were verified against `Annual-Report-FY-25-26.pdf`.*
 
 ### 2. Independent Verification of Ather FY26 Note 17 (*Provisions — Warranties*)
 
@@ -86,7 +86,7 @@ Reconciled directly from `Annual-Report-FY-25-26.pdf` (₹ crore):
 
 | Line Item | FY26 | FY25 |
 | --- | ---: | ---: |
-| Opening balance | `142.00` | — |
+| Opening balance | `142.00` | `107.61` |
 | Additions | `+65.09` | `+80.74` |
 | Unwinding of interest | `+6.39` | `+8.24` |
 | Utilised during the year | `−66.77` | `−37.76` |
@@ -113,5 +113,5 @@ Ola Electric,173794,NOT_DISCLOSED,NOT_DISCLOSED,NOT_DISCLOSED,NOT_DISCLOSED
 
 ### 4. Takeaway for AI-Assisted Ops Pipelines
 
-- **Zero single-model reliance:** Two of four runs (**IRYS `Quick`** and **ChatGPT**) broke strict numeric CSV typing in the exact same column (`avg_tat_days`), while **Gemini** silently dropped `79.3%` (`₹115.96 cr`) of Ather's balance-sheet warranty provision by reading only the non-current line.
-- **Why ServiceGate's architecture matters:** Schema-enforced ingestion (`clean_and_validate_df()`), explicit `DISCLOSED` / `NOT_DISCLOSED` / `NOT_COMPARABLE` states, and an immutable provenance-tracked `StatefulBlackboard` are mandatory guardrails—never optional polish—when connecting LLM extraction to operational decisions.
+- **Avoid single-model reliance:** Two of four runs (**IRYS `Quick`** and **ChatGPT**) broke strict numeric CSV typing in the exact same column (`avg_tat_days`), while **Gemini** silently dropped `79.3%` (`₹115.96 cr`) of Ather's balance-sheet warranty provision by reading only the non-current line.
+- **Why ServiceGate's architecture matters:** Schema-enforced ingestion (`clean_and_validate_df()`), explicit `DISCLOSED` / `NOT_DISCLOSED` / `NOT_COMPARABLE` states, and an immutable provenance-tracked `StatefulBlackboard` act as essential guardrails—not optional polish—when connecting LLM extraction to operational decisions.
