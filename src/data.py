@@ -5,9 +5,14 @@ from __future__ import annotations
 import hashlib
 import io
 import math
+import re
 from typing import Any
 
 import pandas as pd
+
+_INTL_OR_INDIAN_COMMA_NUM = re.compile(
+    r"^[+-]?(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})(?:\.\d+)?$"
+)
 
 REQUIRED_COLUMNS = [
     "city",
@@ -137,8 +142,8 @@ def load_sample_data() -> pd.DataFrame:
 
 
 def compute_upload_signature(filename: str, raw_bytes: bytes) -> str:
-    """Return a content-aware upload key so same-filename re-uploads re-validate."""
-    digest = hashlib.sha256(raw_bytes).hexdigest()[:16]
+    """Return a full SHA-256 content-aware upload key so same-filename re-uploads re-validate."""
+    digest = hashlib.sha256(raw_bytes).hexdigest()
     return f"{filename}:{digest}"
 
 
@@ -151,6 +156,32 @@ def validate_csv(df: pd.DataFrame) -> tuple[bool, list[str]]:
     """Check whether an uploaded CSV contains all required columns."""
     missing = [col for col in REQUIRED_COLUMNS if col not in df.columns]
     return len(missing) == 0, missing
+
+
+def _normalize_numeric_cell(value: object) -> object:
+    """Strip valid thousands-separator commas while rejecting booleans."""
+    if isinstance(value, bool):
+        return float("nan")
+    if isinstance(value, str):
+        text = value.strip()
+        if text.lower() in {"true", "false"}:
+            return float("nan")
+        if _INTL_OR_INDIAN_COMMA_NUM.match(text):
+            return text.replace(",", "")
+        return text
+    return value
+
+
+def _parse_numeric_column(series: pd.Series, col: str) -> tuple[pd.Series | None, str | None]:
+    """Strictly parse numeric column, rejecting booleans, blanks, infs, and junk text."""
+    normalized = series.map(_normalize_numeric_cell)
+    parsed = pd.to_numeric(normalized, errors="coerce")
+    if parsed.isna().any() or parsed.isin([float("inf"), float("-inf")]).any():
+        return (
+            None,
+            f"Column **{col}** contains blank, boolean, infinite, or non-numeric values. Please fix them and re-upload.",
+        )
+    return parsed, None
 
 
 def clean_and_validate_df(raw_df: pd.DataFrame) -> tuple[pd.DataFrame | None, str | None]:
@@ -176,9 +207,10 @@ def clean_and_validate_df(raw_df: pd.DataFrame) -> tuple[pd.DataFrame | None, st
         return None, f"Duplicate city name(s) found: **{', '.join(dupes)}**. Keep one row per city."
 
     for col in NUMERIC_COLUMNS:
-        df[col] = pd.to_numeric(df[col], errors="coerce")
-        if df[col].isna().any() or df[col].isin([float("inf"), float("-inf")]).any():
-            return None, f"Column **{col}** contains blank, infinite, or non-numeric values. Please fix them and re-upload."
+        parsed, err = _parse_numeric_column(df[col], col)
+        if err is not None or parsed is None:
+            return None, err
+        df[col] = parsed
 
     if (df["active_fleet"] < 0).any():
         return None, "Column **active_fleet** cannot contain negative values."
@@ -198,6 +230,101 @@ def clean_and_validate_df(raw_df: pd.DataFrame) -> tuple[pd.DataFrame | None, st
     return df, None
 
 
+# Independently verified from Ather Energy Annual Report FY25-26, Note 17 (Rs crore)
+ATHER_NOTE_17_RECONCILIATION: list[dict[str, Any]] = [
+    {"line_item": "Opening balance", "fy26_cr": 142.00, "fy25_cr": 107.61},
+    {"line_item": "Additions", "fy26_cr": 65.09, "fy25_cr": 80.74},
+    {"line_item": "Unwinding of interest", "fy26_cr": 6.39, "fy25_cr": 8.24},
+    {"line_item": "Utilised during the year", "fy26_cr": -66.77, "fy25_cr": -37.76},
+    {"line_item": "Unused amounts reversed", "fy26_cr": -0.54, "fy25_cr": -16.83},
+    {"line_item": "Closing balance (Note 17)", "fy26_cr": 146.17, "fy25_cr": 142.00},
+    {"line_item": "  — Non-current provision", "fy26_cr": 30.21, "fy25_cr": 32.28},
+    {"line_item": "  — Current provision", "fy26_cr": 115.96, "fy25_cr": 109.72},
+    {"line_item": "Statement of Cash Flows warranty cost", "fy26_cr": 60.35, "fy25_cr": 60.17},
+]
+
+
+def verify_ather_note17_math() -> dict[str, Any]:
+    """Verify Ather Energy Note 17 warranty provision roll-forward arithmetic."""
+    by_item = {row["line_item"]: row for row in ATHER_NOTE_17_RECONCILIATION}
+    roll_fy26 = round(
+        by_item["Opening balance"]["fy26_cr"]
+        + by_item["Additions"]["fy26_cr"]
+        + by_item["Unwinding of interest"]["fy26_cr"]
+        + by_item["Utilised during the year"]["fy26_cr"]
+        + by_item["Unused amounts reversed"]["fy26_cr"],
+        2,
+    )
+    split_fy26 = round(
+        by_item["  — Non-current provision"]["fy26_cr"]
+        + by_item["  — Current provision"]["fy26_cr"],
+        2,
+    )
+    roll_fy25 = round(
+        by_item["Opening balance"]["fy25_cr"]
+        + by_item["Additions"]["fy25_cr"]
+        + by_item["Unwinding of interest"]["fy25_cr"]
+        + by_item["Utilised during the year"]["fy25_cr"]
+        + by_item["Unused amounts reversed"]["fy25_cr"],
+        2,
+    )
+    split_fy25 = round(
+        by_item["  — Non-current provision"]["fy25_cr"]
+        + by_item["  — Current provision"]["fy25_cr"],
+        2,
+    )
+    current_share_pct = round(
+        by_item["  — Current provision"]["fy26_cr"]
+        / by_item["Closing balance (Note 17)"]["fy26_cr"]
+        * 100,
+        1,
+    )
+    return {
+        "fy26_closing_expected": by_item["Closing balance (Note 17)"]["fy26_cr"],
+        "fy26_rollforward": roll_fy26,
+        "fy26_split_sum": split_fy26,
+        "fy26_reconciles": (
+            roll_fy26 == by_item["Closing balance (Note 17)"]["fy26_cr"]
+            and split_fy26 == by_item["Closing balance (Note 17)"]["fy26_cr"]
+        ),
+        "fy25_closing_expected": by_item["Closing balance (Note 17)"]["fy25_cr"],
+        "fy25_rollforward": roll_fy25,
+        "fy25_split_sum": split_fy25,
+        "fy25_reconciles": (
+            roll_fy25 == by_item["Closing balance (Note 17)"]["fy25_cr"]
+            and split_fy25 == by_item["Closing balance (Note 17)"]["fy25_cr"]
+        ),
+        "fy26_current_share_pct": current_share_pct,
+    }
+
+
+def _check_basis_warning(company: str, col: str, parsed: float) -> str | None:
+    """Flag known semantic accounting-basis ambiguities on valid numeric values."""
+    comp_l = company.strip().lower()
+    if col == "warranty_cost_cr" and "ather" in comp_l:
+        if abs(parsed - 60.35) < 1e-6:
+            return (
+                "Cash Flow warranty cost (FY25: ₹60.17 cr). Do not mix with Note 17 "
+                "closing balance ₹146.17 cr (₹30.21 cr non-current + ₹115.96 cr current)."
+            )
+        if abs(parsed - 30.21) < 1e-6:
+            return (
+                "Non-current warranty provision only — omits ₹115.96 cr (79.3%) current "
+                "provision out of ₹146.17 cr total closing Note 17 balance."
+            )
+        if abs(parsed - 146.17) < 1e-6:
+            return (
+                "Note 17 balance-sheet closing provision — not directly comparable to "
+                "Cash Flow warranty expense (₹60.35 cr)."
+            )
+    if col == "warranty_cost_cr" and "ola" in comp_l and abs(parsed - 59.0) < 1e-6:
+        return (
+            "Reported in Ola Q4 FY26 Shareholders' Letter (₹59 cr vs. FY25 ₹555 cr), "
+            "not in the Q4 & FY26 Press Release PDF."
+        )
+    return None
+
+
 def _check_extraction_cell(row_num: int, company: str, col: str, raw_val: str) -> tuple[str, dict[str, Any] | None]:
     """Validate one cell in an AI-extracted OEM benchmark CSV."""
     val = raw_val.strip()
@@ -211,8 +338,17 @@ def _check_extraction_cell(row_num: int, company: str, col: str, raw_val: str) -
             "value": "(blank)",
             "reason": "Blank cell; expected finite number or exact NOT_DISCLOSED.",
         }
+    if val.lower() in {"true", "false"}:
+        return "violation", {
+            "row": row_num,
+            "company": company,
+            "column": col,
+            "value": val,
+            "reason": "Boolean text is not allowed in a numeric CSV column.",
+        }
+    candidate = val.replace(",", "") if _INTL_OR_INDIAN_COMMA_NUM.match(val) else val
     try:
-        parsed = float(val)
+        parsed = float(candidate)
     except ValueError:
         return "violation", {
             "row": row_num,
@@ -299,6 +435,7 @@ def audit_extraction_csv(csv_text: str) -> dict[str, Any]:
     raw_df.columns = [str(col).strip() for col in raw_df.columns]
     missing_cols = [col for col in BENCHMARK_EXTRACTION_COLUMNS if col not in raw_df.columns]
     violations: list[dict[str, Any]] = []
+    basis_warnings: list[dict[str, Any]] = []
     numeric_disclosed = 0
     not_disclosed = 0
 
@@ -326,13 +463,26 @@ def audit_extraction_csv(csv_text: str) -> dict[str, Any]:
         for row_idx, row in raw_df.iterrows():
             company = str(row.get("company", "")).strip() or f"Row {int(row_idx) + 1}"
             for col in BENCHMARK_NUMERIC_COLUMNS:
+                raw_val = str(row.get(col, ""))
                 outcome, err = _check_extraction_cell(
-                    int(row_idx) + 1, company, col, str(row.get(col, ""))
+                    int(row_idx) + 1, company, col, raw_val
                 )
                 if outcome == "not_disclosed":
                     not_disclosed += 1
                 elif outcome == "numeric":
                     numeric_disclosed += 1
+                    norm = raw_val.strip().replace(",", "")
+                    warning_msg = _check_basis_warning(company, col, float(norm))
+                    if warning_msg is not None:
+                        basis_warnings.append(
+                            {
+                                "row": int(row_idx) + 1,
+                                "company": company,
+                                "column": col,
+                                "value": raw_val.strip(),
+                                "reason": warning_msg,
+                            }
+                        )
                 elif err is not None:
                     violations.append(err)
 
@@ -344,6 +494,7 @@ def audit_extraction_csv(csv_text: str) -> dict[str, Any]:
         "numeric_disclosed_count": numeric_disclosed,
         "not_disclosed_count": not_disclosed,
         "violations": violations,
+        "basis_warnings": basis_warnings,
         "servicegate_city_ok": cleaned_city_df is not None and city_err is None,
         "servicegate_city_error": city_err,
         "preview_df": raw_df,

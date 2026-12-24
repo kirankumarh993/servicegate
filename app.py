@@ -6,6 +6,7 @@ import streamlit as st
 
 from src.blackboard import ALLOWED_ENTRY_TYPES, StatefulBlackboard
 from src.data import (
+    ATHER_NOTE_17_RECONCILIATION,
     BENCHMARK_RUN_FIXTURES,
     NUMERIC_COLUMNS,
     REQUIRED_COLUMNS,
@@ -14,8 +15,10 @@ from src.data import (
     compute_upload_signature,
     load_sample_data,
     read_csv_bytes,
+    verify_ather_note17_math,
 )
-from src.scoring import compute_city_scores
+from src.scoring import compute_city_scores, solve_min_interventions
+from src.swarms_export import to_irys_swarms_json
 
 st.set_page_config(page_title="ServiceGate", page_icon="⚡", layout="wide")
 
@@ -138,6 +141,10 @@ if "city_editor_key" not in st.session_state:
     st.session_state.city_editor_key = 0
 if "last_uploaded_sig" not in st.session_state:
     st.session_state.last_uploaded_sig = None
+if "last_uploaded_name" not in st.session_state:
+    st.session_state.last_uploaded_name = None
+if "last_valid_df" not in st.session_state:
+    st.session_state.last_valid_df = load_sample_data()
 if "last_bb_upload_sig" not in st.session_state:
     st.session_state.last_bb_upload_sig = None
 if "bb_uploader_key" not in st.session_state:
@@ -237,7 +244,8 @@ with st.sidebar:
     if tat_adjusted_msg:
         st.caption(tat_adjusted_msg)
 
-# Handle CSV upload cleanly via shared validator in src.data
+# Handle CSV upload cleanly via shared validator in src.data (non-fatal errors)
+upload_error_banner = None
 if uploaded_file is not None:
     raw_bytes = uploaded_file.getvalue()
     upload_sig = compute_upload_signature(uploaded_file.name, raw_bytes)
@@ -245,26 +253,42 @@ if uploaded_file is not None:
         try:
             uploaded_df = read_csv_bytes(raw_bytes)
         except Exception:
-            st.error("Could not read that file. Please upload a valid UTF-8 CSV file.")
-            st.stop()
-
-        cleaned_upload, upload_error = clean_and_validate_df(uploaded_df)
-        if upload_error:
-            st.error(
-                f"{upload_error} Download the Sample CSV Template in the sidebar to match the format."
+            upload_error_banner = (
+                "Could not read that file. Please upload a valid UTF-8 CSV file. "
+                "Showing your previously loaded dataset."
             )
-            st.stop()
-
-        st.session_state.editor_base_df = cleaned_upload
-        st.session_state.last_uploaded_sig = upload_sig
-        st.session_state.city_editor_key += 1
-    data_source_label = f"Uploaded file: {uploaded_file.name}"
+        else:
+            cleaned_upload, upload_error = clean_and_validate_df(uploaded_df)
+            if upload_error or cleaned_upload is None:
+                upload_error_banner = (
+                    f"{upload_error} Download the Sample CSV Template in the sidebar to match the format. "
+                    "Showing your previously loaded dataset."
+                )
+            else:
+                st.session_state.editor_base_df = cleaned_upload
+                st.session_state.last_valid_df = cleaned_upload.copy()
+                st.session_state.last_uploaded_sig = upload_sig
+                st.session_state.last_uploaded_name = uploaded_file.name
+                st.session_state.city_editor_key += 1
+                st.session_state.toast_msg = f"Loaded **{uploaded_file.name}** ({len(cleaned_upload)} city row(s))."
+    base_source_label = (
+        f"Uploaded file: {st.session_state.last_uploaded_name}"
+        if st.session_state.last_uploaded_name is not None
+        else "Sample dataset (editable in the 'Edit / Add Cities' tab)"
+    )
 else:
     if st.session_state.last_uploaded_sig is not None:
-        st.session_state.editor_base_df = load_sample_data()
+        fresh_sample = load_sample_data()
+        st.session_state.editor_base_df = fresh_sample
+        st.session_state.last_valid_df = fresh_sample.copy()
         st.session_state.last_uploaded_sig = None
+        st.session_state.last_uploaded_name = None
         st.session_state.city_editor_key += 1
-    data_source_label = "Sample dataset (editable in the 'Edit / Add Cities' tab)"
+    base_source_label = "Sample dataset (editable in the 'Edit / Add Cities' tab)"
+
+data_source_label = base_source_label
+if upload_error_banner:
+    st.error(upload_error_banner)
 
 # Clean, guided tabs
 tab_dashboard, tab_edit, tab_whatif, tab_guardrail, tab_audit, tab_guide = st.tabs(
@@ -301,22 +325,36 @@ with tab_edit:
         },
     )
 
-    cleaned_df = edited_df.copy()
-    cleaned_df["city"] = cleaned_df["city"].where(cleaned_df["city"].notna(), "").astype(str).str.strip()
-    valid_df = cleaned_df[
-        (cleaned_df["city"] != "")
-        & (~cleaned_df["city"].str.lower().isin(["none", "nan"]))
+    candidate_df = edited_df.copy()
+    candidate_df["city"] = candidate_df["city"].where(candidate_df["city"].notna(), "").astype(str).str.strip()
+    candidate_df = candidate_df[
+        (candidate_df["city"] != "")
+        & (~candidate_df["city"].str.lower().isin(["none", "nan"]))
     ].dropna(subset=NUMERIC_COLUMNS).reset_index(drop=True)
-    if not valid_df.empty:
-        valid_df["active_fleet"] = valid_df["active_fleet"].round().astype(int)
-        valid_df["service_centres"] = valid_df["service_centres"].round().astype(int)
 
-    dupes = valid_df["city"].str.lower()[valid_df["city"].str.lower().duplicated()].unique().tolist()
-    if dupes:
-        st.warning(
-            f"Duplicate city name(s) detected: **{', '.join(dupes)}**. "
-            "Keep one row per city so the What-If Simulator targets the right entry."
-        )
+    edit_valid_df: pd.DataFrame | None = None
+    if candidate_df.empty:
+        st.warning("Add at least one valid city row with all numeric fields filled.")
+    else:
+        validated_edit, edit_error = clean_and_validate_df(candidate_df)
+        if edit_error or validated_edit is None:
+            st.error(
+                f"Edit not applied — {edit_error} "
+                "The Dashboard and Audit Blackboard keep your last valid snapshot."
+            )
+        else:
+            edit_valid_df = validated_edit
+            st.session_state.last_valid_df = validated_edit.copy()
+
+    valid_df = edit_valid_df if edit_valid_df is not None else st.session_state.last_valid_df.copy()
+
+    # Honest provenance: detect whether live editor differs from the loaded base dataset
+    base_cmp = st.session_state.editor_base_df.reset_index(drop=True)
+    if not valid_df.reset_index(drop=True).equals(base_cmp):
+        if st.session_state.last_uploaded_name is not None:
+            data_source_label = f"Edited from Uploaded file: {st.session_state.last_uploaded_name}"
+        else:
+            data_source_label = "Sample dataset (edited live)"
 
     zero_ws_edit = valid_df[(valid_df["service_centres"] <= 0) & (valid_df["active_fleet"] > 0)]["city"].tolist()
     if zero_ws_edit:
@@ -342,7 +380,9 @@ with tab_edit:
         st.write("")
         st.write("")
         if st.button("Remove City", type="secondary", use_container_width=True, disabled=(len(city_options) == 0)):
-            st.session_state.editor_base_df = valid_df[valid_df["city"] != city_to_remove].reset_index(drop=True)
+            remaining_df = valid_df[valid_df["city"] != city_to_remove].reset_index(drop=True)
+            st.session_state.editor_base_df = remaining_df
+            st.session_state.last_valid_df = remaining_df.copy()
             st.session_state.city_editor_key += 1
             st.session_state.toast_msg = f"Removed **{city_to_remove}** from the city list."
             st.rerun()
@@ -350,8 +390,11 @@ with tab_edit:
         st.write("")
         st.write("")
         if st.button("Reset Sample Data", use_container_width=True):
-            st.session_state.editor_base_df = load_sample_data()
+            fresh_sample = load_sample_data()
+            st.session_state.editor_base_df = fresh_sample
+            st.session_state.last_valid_df = fresh_sample.copy()
             st.session_state.last_uploaded_sig = None
+            st.session_state.last_uploaded_name = None
             st.session_state.uploader_key += 1
             st.session_state.city_editor_key += 1
             st.session_state.toast_msg = "Reset to the default 6 sample cities."
@@ -617,8 +660,49 @@ with tab_whatif:
     max_tat_cut = round(float(row["avg_tat_days"]), 1)
     max_parts_cut = int(round(float(row["parts_pendency_pct"])))
 
+    amber_plan = solve_min_interventions(
+        row,
+        max_fleet_per_centre=max_fleet_per_centre,
+        green_tat_limit=green_tat_limit,
+        amber_tat_limit=amber_tat_limit,
+        target_gate="AMBER",
+    )
+    green_plan = solve_min_interventions(
+        row,
+        max_fleet_per_centre=max_fleet_per_centre,
+        green_tat_limit=green_tat_limit,
+        amber_tat_limit=amber_tat_limit,
+        target_gate="GREEN",
+    )
+    if not green_plan["already_meets_target"]:
+        with st.expander("Minimum-Intervention Solver (verified against Gate Rules)", expanded=True):
+            pcol1, pcol2 = st.columns(2)
+            with pcol1:
+                if amber_plan["already_meets_target"]:
+                    st.caption(f"**To reach AMBER:** Already at **{amber_plan['current_gate']}**.")
+                elif amber_plan["feasible"]:
+                    st.markdown(
+                        f"**Minimum to reach AMBER:** `+{amber_plan['extra_centres']}` centre(s), "
+                        f"`-{amber_plan['tat_improvement']:.1f}d` TAT, "
+                        f"`-{amber_plan['parts_improvement']}%` parts "
+                        f"(projected score `{amber_plan['projected_score']:.1f}`)"
+                    )
+                else:
+                    st.caption(f"**To reach AMBER:** {amber_plan['note']}")
+            with pcol2:
+                if green_plan["feasible"]:
+                    st.markdown(
+                        f"**Minimum to reach GREEN:** `+{green_plan['extra_centres']}` centre(s), "
+                        f"`-{green_plan['tat_improvement']:.1f}d` TAT, "
+                        f"`-{green_plan['parts_improvement']}%` parts "
+                        f"(projected score `{green_plan['projected_score']:.1f}`)"
+                    )
+                else:
+                    st.caption(f"**To reach GREEN:** {green_plan['note']}")
+
+    max_centres_slider = max(20, int(green_plan["extra_centres"]) + 5 if green_plan["feasible"] else 20)
     sc1, sc2, sc3 = st.columns(3)
-    extra_centres = sc1.slider("Add new service centres", 0, 20, 4)
+    extra_centres = sc1.slider("Add new service centres", 0, max_centres_slider, min(4, max_centres_slider))
 
     if max_tat_cut > 0.0:
         tat_step = 0.5 if max_tat_cut >= 0.5 else 0.1
@@ -720,10 +804,12 @@ with tab_whatif:
         )
 
     st.divider()
+    is_noop = extra_centres == 0 and round(float(tat_improvement), 2) == 0.0 and int(parts_improvement) == 0
     if st.button(
         "Record Scenario to Audit Blackboard",
         type="primary",
-        help="Appends this What-If calculation to the Audit Blackboard and marks the city's open signal addressed if its gate tier improves.",
+        disabled=is_noop,
+        help="Appends this What-If calculation chained to the current iteration's gate evaluation and marks the city's open signal addressed if its gate tier improves.",
     ):
         recorded = blackboard.record_simulation(
             city=sim_city,
@@ -737,6 +823,8 @@ with tab_whatif:
             st.toast(f"Logged **{sim_city}** scenario to the Audit Blackboard.", icon="✅")
         else:
             st.toast("This exact scenario is already recorded in the current iteration.", icon="ℹ️")
+    if is_noop:
+        st.caption("Adjust at least one slider to record a non-empty scenario.")
 
 # ---------------- TAB 4: AI GUARDRAIL LAB ----------------
 with tab_guardrail:
@@ -826,6 +914,26 @@ with tab_guardrail:
             st.toast(f"Logged guardrail audit for **{run_label}** to the Audit Blackboard.", icon="✅")
         else:
             st.toast("This exact extraction audit is already recorded in the current iteration.", icon="ℹ️")
+
+    if audit_res.get("basis_warnings"):
+        st.warning(
+            f"**Semantic Basis Review:** Found **{len(audit_res['basis_warnings'])}** value(s) "
+            "that parse as valid numbers but require accounting-basis verification before OEM comparison."
+        )
+        st.dataframe(pd.DataFrame(audit_res["basis_warnings"]), use_container_width=True, hide_index=True)
+
+    with st.expander("Independent Verification: Ather Energy FY26 Note 17 (Warranty Provisions)"):
+        note17_check = verify_ather_note17_math()
+        note17_df = pd.DataFrame(ATHER_NOTE_17_RECONCILIATION).rename(
+            columns={"line_item": "Line Item", "fy26_cr": "FY26 (₹ cr)", "fy25_cr": "FY25 (₹ cr)"}
+        )
+        st.dataframe(note17_df, use_container_width=True, hide_index=True)
+        st.caption(
+            f"Verified roll-forward: FY26 `{note17_check['fy26_rollforward']:.2f}` == "
+            f"`{note17_check['fy26_closing_expected']:.2f}` (non-current + current = "
+            f"`{note17_check['fy26_split_sum']:.2f}`; current share = **`{note17_check['fy26_current_share_pct']}%`**). "
+            f"FY25 `{note17_check['fy25_rollforward']:.2f}` == `{note17_check['fy25_closing_expected']:.2f}`."
+        )
 
     st.caption(
         "Scope note: This reproduces an **n = 1 prompt, 2-filing case study** (Ather Energy FY25–26 AR & "
@@ -1022,7 +1130,7 @@ with tab_audit:
     elif st.session_state.last_bb_upload_sig is not None:
         st.session_state.last_bb_upload_sig = None
 
-    ex1, ex2, ex3 = st.columns([1.2, 1.2, 1])
+    ex1, ex2, ex3, ex4 = st.columns([1.1, 1.1, 1.1, 1.1])
     with ex1:
         st.download_button(
             label="Download Audit Log (JSON)",
@@ -1034,14 +1142,23 @@ with tab_audit:
         )
     with ex2:
         st.download_button(
+            label="Download Irys Bridge (JSON)",
+            data=to_irys_swarms_json(blackboard).encode("utf-8"),
+            file_name="servicegate_irys_swarms_bridge.json",
+            mime="application/json",
+            use_container_width=True,
+        )
+    with ex3:
+        st.download_button(
             label="Download Entries (CSV)",
             data=entries_df.to_csv(index=False).encode("utf-8"),
             file_name="servicegate_blackboard_entries.csv",
             mime="text/csv",
             use_container_width=True,
         )
-    with ex3:
-        if st.button("Reset Audit Log", use_container_width=True):
+    with ex4:
+        confirm_reset = st.checkbox("Confirm reset", key="bb_confirm_reset")
+        if st.button("Reset Audit Log", use_container_width=True, disabled=not confirm_reset):
             st.session_state.blackboard = StatefulBlackboard()
             for widget_key in (
                 "bb_sig_filter",
@@ -1049,6 +1166,7 @@ with tab_audit:
                 "bb_city_filter",
                 "bb_iter_filter",
                 "bb_trace_id",
+                "bb_confirm_reset",
             ):
                 st.session_state.pop(widget_key, None)
             st.session_state.last_bb_upload_sig = None
@@ -1067,19 +1185,23 @@ with tab_guide:
         - **40% Repair TAT:** Average turnaround time in days (normalized against a 10-day stress ceiling).
         - **25% Parts Pendency:** Percentage of repair tickets waiting on spare parts.
 
-        **Gate Rules**
+        **Gate Rules & Minimum-Intervention Solver**
         - **🟢 GREEN — Scale:** Score `< 35` *and* TAT ≤ your Green limit. Safe to expand marketing and dealers.
         - **🟡 AMBER — Hold & Expand Service:** Score `< 60` *and* TAT ≤ your Amber limit. Add workshop capacity before ramping sales.
         - **🔴 RED — Pause Expansion:** Score `≥ 60`, TAT exceeds your Amber limit, *or* `service_centres == 0` with `active_fleet > 0` (score floor `60.0`).
-        - *Note:* `35 / 40 / 25`, the `10`-day TAT cap, and the `60.0` zero-workshop floor are transparent configurable heuristic defaults, not empirically fitted weights.
+        - *Note:* `35 / 40 / 25`, the `10`-day TAT cap, and the `60.0` zero-workshop floor are transparent configurable heuristic defaults, not empirically fitted weights. The What-If tab also includes a verified **Minimum-Intervention Solver** (`solve_min_interventions()`).
 
         **AI Guardrail Lab (`src/data.py`)**
-        - Replays the 5 real FY26 extraction runs (`docs/irys_benchmark.md`) through Layer 1 strict numeric typing (catching `"nearly 1 (March 2026)"` and `"~1"`) and Layer 2 city-schema gating (`clean_and_validate_df()`).
+        - Replays the 5 real FY26 extraction runs (`docs/irys_benchmark.md`) through Layer 1 strict numeric typing (catching `"nearly 1 (March 2026)"` and `"~1"`), semantic accounting-basis checks (Ather Cash Flow `₹60.35 cr` vs. Note 17 `₹146.17 cr`), and Layer 2 city-schema gating (`clean_and_validate_df()`).
 
-        **Stateful Audit Blackboard (Architecture)**
-        - Modeled on the persistent blackboard pattern in [Irys Stateful Swarms](https://github.com/dl1683/irys-stateful-swarms) (`src/blackboard.py`).
-        - Stores immutable typed entries (`strategy`, `observation`, `calculation`, `analysis`, `gap`) with verified `evidence_refs` links, SHA-256 deduplication across reruns, and validated JSON snapshot export + reload (`servicegate.stateful_blackboard.v1`).
-        - Tracks targeted `question` signals from `open` → `addressed` (via logged What-If scenarios) or `expired` (when policy rules or city inputs change).
+        **Stateful Audit Blackboard & Headless CLI**
+        - Stores immutable typed entries (`strategy`, `observation`, `calculation`, `analysis`, `gap`) **and immutable signals** (`open` / `addressed` / `expired`) with full SHA-256 deduplication, strict `gate_evaluator` DAG chaining, JSON export + reload (`servicegate.stateful_blackboard.v1`), and Irys bridge export (`src/swarms_export.py`).
+        - Run headless via `src/cli.py`:
+          ```bash
+          python -m src.cli score - --solve --save-board audit.json
+          python -m src.cli audit-fixtures
+          python -m src.cli inspect-board audit.json --swarms-bridge
+          ```
 
         **Planned v5 Enterprise Roadmap**
         - Role-based access control (Analyst draft vs. TL/Manager approval queue / Maker-Checker workflow), optional long-context ingestion adapter once public API access opens, and database-backed audit logs.

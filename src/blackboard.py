@@ -14,8 +14,9 @@ import hashlib
 import json
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -44,7 +45,7 @@ def compute_state_fingerprint(
     amber_tat_limit: float,
     source_label: str,
 ) -> str:
-    """Return a deterministic SHA-256 fingerprint for a scored portfolio state."""
+    """Return a deterministic full SHA-256 fingerprint for a scored portfolio state."""
     cols = [
         "city",
         "active_fleet",
@@ -55,11 +56,11 @@ def compute_state_fingerprint(
         "gate_status",
     ]
     available = [c for c in cols if c in scored_df.columns]
-    records = (
-        scored_df[available]
-        .sort_values("city")
-        .to_dict(orient="records")
-    )
+    working = scored_df[available].copy()
+    if "city" in working.columns:
+        working["_sort_key"] = working["city"].astype(str).str.strip().str.lower()
+        working = working.sort_values(["_sort_key", "city"]).drop(columns=["_sort_key"])
+    records = working.to_dict(orient="records")
     payload = {
         "source": source_label,
         "policy": {
@@ -70,7 +71,7 @@ def compute_state_fingerprint(
         "rows": records,
     }
     encoded = json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()[:16]
+    return hashlib.sha256(encoded).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -103,9 +104,9 @@ class BlackboardEntry:
         }
 
 
-@dataclass
+@dataclass(frozen=True)
 class BlackboardSignal:
-    """Targeted operational question tracked from open -> addressed / expired."""
+    """Immutable snapshot of a targeted operational question (open -> addressed / expired)."""
 
     id: str
     signal_type: str
@@ -113,7 +114,7 @@ class BlackboardSignal:
     content: str
     priority: str
     status: str = "open"
-    resolution_refs: list[str] = field(default_factory=list)
+    resolution_refs: tuple[str, ...] = ()
     iteration_created: int = 0
     created_at: str = field(default_factory=_utc_now_iso)
     updated_at: str = field(default_factory=_utc_now_iso)
@@ -244,14 +245,20 @@ class StatefulBlackboard:
         missing_refs = [ref for ref in resolution_refs if ref not in self._entry_ids]
         if missing_refs:
             raise ValueError(f"Unknown resolution_refs: {missing_refs}")
-        for signal in self._signals:
+        for idx, signal in enumerate(self._signals):
             if signal.id == signal_id:
-                signal.status = status
+                merged_refs = list(signal.resolution_refs)
                 for ref in resolution_refs:
-                    if ref not in signal.resolution_refs:
-                        signal.resolution_refs.append(ref)
-                signal.updated_at = _utc_now_iso()
-                return signal
+                    if ref not in merged_refs:
+                        merged_refs.append(ref)
+                updated = replace(
+                    signal,
+                    status=status,
+                    resolution_refs=tuple(merged_refs),
+                    updated_at=_utc_now_iso(),
+                )
+                self._signals[idx] = updated
+                return updated
         raise KeyError(f"Signal {signal_id!r} not found.")
 
     def record_portfolio_evaluation(
@@ -281,10 +288,13 @@ class StatefulBlackboard:
             self._iteration = 0
         else:
             self._iteration += 1
-            for sig in self._signals:
-                if sig.status == "open":
-                    sig.status = "expired"
-                    sig.updated_at = _utc_now_iso()
+            now = _utc_now_iso()
+            self._signals = [
+                replace(sig, status="expired", updated_at=now)
+                if sig.status == "open"
+                else sig
+                for sig in self._signals
+            ]
         self._last_state_fingerprint = fingerprint
         self._seen_sim_keys.clear()
 
@@ -376,12 +386,16 @@ class StatefulBlackboard:
                     blockers.append(
                         f"TAT {tat:.1f}d > Amber limit {amber_tat_limit:.1f}d"
                     )
-                elif gate.startswith("AMBER") and tat > green_tat_limit:
+                elif tat > green_tat_limit:
                     blockers.append(
                         f"TAT {tat:.1f}d > Green limit {green_tat_limit:.1f}d"
                     )
                 if parts >= 15:
                     blockers.append(f"parts pendency {parts:.0f}% >= 15% threshold")
+                if gate.startswith("RED") and score >= 60:
+                    blockers.append(f"composite score {score:.1f} >= 60.0 RED limit")
+                elif gate.startswith("AMBER") and score >= 35:
+                    blockers.append(f"composite score {score:.1f} >= 35.0 AMBER limit")
                 gap = self.add_entry(
                     entry_type="gap",
                     city=city,
@@ -430,11 +444,22 @@ class StatefulBlackboard:
         tat_improvement: float,
         parts_improvement: int,
     ) -> bool:
-        """Append a What-If simulation result and address the city's open signal if improved."""
-        sim_key = (
-            f"{self._iteration}|{city}|{int(extra_centres)}|"
-            f"{round(float(tat_improvement), 2)}|{int(parts_improvement)}"
-        )
+        """Append a What-If simulation chained strictly to the gate evaluation.
+
+        Returns False for no-op scenarios or duplicate parameters in the same iteration.
+        """
+        extra_c = int(extra_centres)
+        tat_imp = round(float(tat_improvement), 2)
+        parts_imp = int(parts_improvement)
+
+        if extra_c == 0 and tat_imp == 0.0 and parts_imp == 0:
+            return False
+
+        for col in ("service_debt_score", "gate_status"):
+            if col not in before_row or col not in after_row:
+                raise ValueError(f"before_row and after_row must include {col!r}.")
+
+        sim_key = f"{self._iteration}|{city}|{extra_c}|{tat_imp}|{parts_imp}"
         if sim_key in self._seen_sim_keys:
             return False
         self._seen_sim_keys.add(sim_key)
@@ -444,19 +469,29 @@ class StatefulBlackboard:
         before_gate = str(before_row["gate_status"])
         after_gate = str(after_row["gate_status"])
 
-        # Link back to latest analysis entry for this city when present
+        # Chain strictly to gate_evaluator analysis (never to a prior simulation)
         upstream = [
             e.id for e in reversed(self._entries)
-            if e.city == city and e.entry_type == "analysis"
+            if e.city == city
+            and e.entry_type == "analysis"
+            and e.worker == "gate_evaluator"
+            and e.iteration == self._iteration
         ]
+        if not upstream:
+            upstream = [
+                e.id for e in reversed(self._entries)
+                if e.city == city
+                and e.entry_type == "analysis"
+                and e.worker == "gate_evaluator"
+            ]
         evidence = (upstream[0],) if upstream else ()
 
         calc = self.add_entry(
             entry_type="calculation",
             city=city,
             content=(
-                f"What-If (+{int(extra_centres)} centres, -{float(tat_improvement):.1f}d TAT, "
-                f"-{int(parts_improvement)}% parts): score {before_score:.1f} -> {after_score:.1f} "
+                f"What-If (+{extra_c} centres, -{tat_imp:.1f}d TAT, "
+                f"-{parts_imp}% parts): score {before_score:.1f} -> {after_score:.1f} "
                 f"({after_score - before_score:+.1f})."
             ),
             source="what_if_simulator",
@@ -476,18 +511,23 @@ class StatefulBlackboard:
             iteration=self._iteration,
         )
 
-        # Mark open city signal addressed if gate tier actually improved
+        # Mark current-iteration open city signal addressed if gate tier improved
         rank = {"RED": 0, "AMBER": 1, "GREEN": 2}
         before_rank = rank.get(before_gate.split(" ")[0], 0)
         after_rank = rank.get(after_gate.split(" ")[0], 0)
         if after_rank > before_rank:
-            for sig in self._signals:
-                if sig.city == city and sig.status == "open":
+            for sig in list(self._signals):
+                if (
+                    sig.city == city
+                    and sig.status == "open"
+                    and sig.iteration_created == self._iteration
+                ):
                     self.update_signal(
                         sig.id,
                         status="addressed",
                         resolution_refs=(analysis.id,),
                     )
+                    break
         return True
 
     def record_extraction_audit(
@@ -748,7 +788,7 @@ class StatefulBlackboard:
                 content=str(raw.get("content", "")),
                 priority=priority,
                 status=status,
-                resolution_refs=res_refs,
+                resolution_refs=tuple(res_refs),
                 iteration_created=iter_created,
                 created_at=created_at,
                 updated_at=str(raw.get("updated_at") or created_at),
@@ -782,3 +822,15 @@ class StatefulBlackboard:
         except json.JSONDecodeError as exc:
             raise ValueError(f"Invalid JSON snapshot: {exc}") from exc
         return cls.from_dict(payload)
+
+    def save_json(self, path: str | Path) -> Path:
+        """Persist the blackboard snapshot to a UTF-8 JSON file on disk."""
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(self.to_json(), encoding="utf-8")
+        return target
+
+    @classmethod
+    def load_json(cls, path: str | Path) -> StatefulBlackboard:
+        """Load and validate a persisted blackboard JSON snapshot from disk."""
+        return cls.from_json(Path(path).read_text(encoding="utf-8"))

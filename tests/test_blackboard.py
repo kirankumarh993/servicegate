@@ -91,9 +91,10 @@ def test_simulation_resolves_signal_only_when_gate_improves():
     # Improving simulation (RED -> AMBER) marks Lucknow's signal addressed with evidence ref
     to_amber = pd.Series({"service_debt_score": 48.0, "gate_status": "AMBER — Hold & Expand Service"})
     assert bb.record_simulation("Lucknow", lucknow_before, to_amber, 4, 4.5, 15) is True
-    assert lucknow_sig.status == "addressed"
-    assert len(lucknow_sig.resolution_refs) == 1
-    assert lucknow_sig.resolution_refs[0] in {e.id for e in bb.entries}
+    lucknow_sig_updated = next(s for s in bb.signals if s.city == "Lucknow")
+    assert lucknow_sig_updated.status == "addressed"
+    assert len(lucknow_sig_updated.resolution_refs) == 1
+    assert lucknow_sig_updated.resolution_refs[0] in {e.id for e in bb.entries}
 
 
 def test_policy_change_increments_iteration_and_expires_open_signals():

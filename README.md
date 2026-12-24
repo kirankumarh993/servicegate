@@ -157,6 +157,15 @@ pip install -r requirements.txt -r requirements-dev.txt
 streamlit run app.py
 ```
 
+Headless CLI (`src/cli.py`) for scoring, minimum-intervention solving, fixture auditing, and resuming saved blackboard JSON snapshots:
+
+```bash
+python -m src.cli score - --solve --save-board audit.json
+python -m src.cli audit-fixtures
+python -m src.cli audit-extraction extracted.csv --save-board audit.json
+python -m src.cli inspect-board audit.json --swarms-bridge
+```
+
 Run the exact checks enforced by GitHub Actions (`.github/workflows/ci.yml` on Python `3.13`):
 
 ```bash
@@ -164,25 +173,26 @@ python -m compileall -q app.py src tests
 python -m pytest -v
 ```
 
-- **`tests/test_scoring.py` (10 tests):** schema checks, blank-row filtering, invalid/duplicate/infinite/fractional input rejection, Balanced/Growth/Strict presets, exact formula caps, TAT overrides, parts-pendency action wording (`< 15%` vs `>= 15%`), and zero-workshop `RED` floor.
-- **`tests/test_blackboard.py` (6 tests):** provenance chain validity, SHA-256 deduplication, simulation signal resolution, iteration bump + signal expiry on policy changes, zero-workshop / all-GREEN portfolios, and immutability / validation / JSON & DataFrame exports.
-- **CI Supply-Chain & Quality Gates:** GitHub Actions runs with `contents: read`, concurrency cancellation, and a 5-minute timeout, installing from SHA-256 hash-locked `requirements-ci.lock` (`972` hashes) via `pip install --require-hashes --only-binary :all:`. PR #1 passed the SonarCloud Quality Gate with `0` New issues, `0` Security Hotspots, and `0.0%` Duplication on New Code.
+- **`tests/test_scoring.py` (17 tests):** schema checks, blank-row filtering, boolean/malformed/duplicate/infinite/fractional rejection, Excel thousands-comma parsing, `service_centres = 0` acceptance & `RED` floor, upload SHA-256 signature, UTF-8 BOM reading, 5-fixture extraction audit replay + basis warnings, policy validation, and verified minimum-intervention solver checks.
+- **`tests/test_blackboard.py` (10 tests):** provenance chain validity, full 64-char SHA-256 deduplication, simulation DAG chaining strictly to `gate_evaluator`, no-op rejection, iteration bump + signal expiry, zero-workshop / all-GREEN portfolios, immutable entry/signal validation, JSON round-trip & corruption rejection, extraction audit logging, and Irys swarms bridge export.
+- **`tests/test_cli_and_note17.py` (3 tests):** Ather Note 17 roll-forward arithmetic (`146.17` cr; `79.3%` current), frozen `BlackboardSignal` / full SHA-256 / mid-TAT RED gap blocker checks, and headless CLI end-to-end save/resume/bridge export.
+- **CI Supply-Chain & Quality Gates:** GitHub Actions runs with `contents: read`, concurrency cancellation, and a 5-minute timeout, installing from SHA-256 hash-locked `requirements-ci.lock` (`972` hashes) via `pip install --require-hashes --only-binary :all:`.
 
 ---
 
 ## Honest Limitations & Roadmap
 
 - **Illustrative default data:** The bundled 6-city dataset is modeled demo data, not live OEM telemetry.
-- **Session-scoped blackboard:** Audit state lives in `st.session_state` during a browser session; download the JSON or CSV log to persist across sessions.
-- **No external LLM API calls:** Because Irys preview access has no self-serve API key, there is no live API connector inside `app.py`.
+- **File-based persistence:** Audit state lives in `st.session_state` during a browser session; download/re-upload the JSON audit log (or use `src/cli.py --save-board`) to persist across sessions.
+- **No external LLM API calls:** Because Irys preview access has no self-serve API key, there is no live API connector inside `app.py`; instead, **AI Guardrail Lab** deterministically validates pasted LLM CSV outputs.
 - **Planned v5:** Role-based Maker-Checker workflow (analyst draft vs. manager approval), optional long-context ingestion adapter once public API access opens, and database-backed audit logs.
 
 ---
 
-## Irys Stateful Swarms Bridge (`v4.1`)
+## Irys Stateful Swarms Bridge (`v4.2`)
 
-- **Adapter:** `src/swarms_export.py` (`to_irys_swarms_snapshot`, `to_irys_swarms_json`) exports `servicegate.stateful_blackboard.v1` entries, signals, `supports` provenance links, and `BENCHMARK` guardrail audits into the `servicegate.irys_swarms_bridge.v1` envelope.
-- **Sample artifact:** `docs/artifacts/irys_swarms_sample.json` (generated from the 6-city sample portfolio + IRYS Quick Mode audit).
+- **Adapter:** `src/swarms_export.py` (`to_irys_swarms_snapshot`, `to_irys_swarms_json`) exports `servicegate.stateful_blackboard.v1` entries, immutable signals, `supports` provenance links, and `BENCHMARK` guardrail audits into the `servicegate.irys_swarms_bridge.v1` envelope—now downloadable directly from the **Audit Blackboard** tab and `src/cli.py inspect-board --swarms-bridge`.
+- **Sample artifact:** `docs/artifacts/irys_swarms_sample.json` (regenerated cleanly from the 6-city sample portfolio + IRYS Quick Mode audit).
 
 ## Project Structure
 
@@ -197,13 +207,15 @@ servicegate/
 │   └── irys_benchmark.md      # Reproducible FY26 Ather vs. Ola 5-run (3-tool) case study
 ├── src/
 │   ├── __init__.py
-│   ├── data.py                # Sample dataset & centralized CSV validation
-│   ├── scoring.py             # 35/40/25 Service-Debt formula & R/A/G gate engine
-│   ├── blackboard.py          # Append-only StatefulBlackboard with provenance & signals
-│   └── swarms_export.py       # Irys Stateful Swarms JSON bridge adapter
+│   ├── data.py                # Sample dataset, hardened CSV validation, 5 fixtures & Note 17 verifier
+│   ├── scoring.py             # 35/40/25 Service-Debt formula, R/A/G gates & minimum-fix solver
+│   ├── blackboard.py          # Immutable entry/signal StatefulBlackboard with full SHA-256 & JSON I/O
+│   ├── swarms_export.py       # Irys Stateful Swarms JSON bridge adapter
+│   └── cli.py                 # Headless CLI (score, solve, audit-fixtures, audit-extraction, inspect-board)
 ├── tests/
-│   ├── test_scoring.py        # 10 validation & scoring unit tests
-│   └── test_blackboard.py     # 6 blackboard provenance & lifecycle unit tests
+│   ├── test_scoring.py        # 17 validation, scoring, solver & audit-fixture unit tests
+│   ├── test_blackboard.py     # 10 blackboard DAG, immutability, persistence & bridge unit tests
+│   └── test_cli_and_note17.py # 3 Note 17, frozen-signal, mid-TAT gap & CLI unit tests
 ├── app.py                     # 6-tab Streamlit application
 ├── requirements.txt           # Runtime deps (Streamlit Community Cloud)
 ├── requirements-dev.txt       # Dev/test deps (pytest>=9.0.0)

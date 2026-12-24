@@ -283,3 +283,86 @@ def test_zero_service_centres_with_active_fleet_forces_red():
 
     assert rows["EmptyCity"]["service_debt_score"] == 0.0
     assert rows["EmptyCity"]["gate_status"].startswith("GREEN")
+
+
+def test_clean_and_validate_rejects_booleans_and_parses_valid_commas():
+    base = {
+        "city": "TestCity",
+        "active_fleet": 1000,
+        "service_centres": 2,
+        "avg_tat_days": 2.0,
+        "parts_pendency_pct": 10,
+    }
+    for col in NUMERIC_COLUMNS:
+        for bad_bool in (True, False, "true", "FALSE"):
+            cleaned, err = clean_and_validate_df(pd.DataFrame([{**base, col: bad_bool}]))
+            assert cleaned is None and err is not None and "boolean" in err
+
+    cleaned_comma, err_comma = clean_and_validate_df(
+        pd.DataFrame([{
+            **base,
+            "active_fleet": "42,000",
+            "service_centres": "1,000",
+            "avg_tat_days": "2.5",
+            "parts_pendency_pct": "12",
+        }])
+    )
+    assert err_comma is None and cleaned_comma is not None
+    assert cleaned_comma["active_fleet"].iloc[0] == 42000
+    assert cleaned_comma["service_centres"].iloc[0] == 1000
+
+    cleaned_bad_comma, err_bad_comma = clean_and_validate_df(
+        pd.DataFrame([{**base, "active_fleet": "42,00"}])
+    )
+    assert cleaned_bad_comma is None and err_bad_comma is not None
+
+
+def test_extraction_audit_catches_booleans_and_basis_warnings():
+    from src.data import audit_extraction_csv
+
+    csv_text = (
+        "company,fy26_units,service_centres,avg_tat_days,parts_pendency_pct,warranty_cost_cr\n"
+        "Ather Energy,262942,548,true,NOT_DISCLOSED,30.21\n"
+        "Ola Electric,173794,NOT_DISCLOSED,NOT_DISCLOSED,NOT_DISCLOSED,59"
+    )
+    res = audit_extraction_csv(csv_text)
+    assert res["strict_numeric_ok"] is False
+    assert any("Boolean" in v["reason"] for v in res["violations"])
+    assert len(res["basis_warnings"]) == 2
+
+
+def test_policy_validation_and_solver_verified_against_engine():
+    from src.scoring import solve_min_interventions
+
+    sample = load_sample_data()
+    for bad_kwargs in (
+        {"max_fleet_per_centre": 0},
+        {"green_tat_limit": -1.0},
+        {"green_tat_limit": 5.0, "amber_tat_limit": 5.0},
+    ):
+        try:
+            compute_city_scores(sample, **bad_kwargs)
+            raise AssertionError(f"Expected ValueError for {bad_kwargs}")
+        except ValueError:
+            pass
+
+    for _, row in sample.iterrows():
+        for target in ("AMBER", "GREEN"):
+            plan = solve_min_interventions(row, 1000, 2.5, 5.0, target_gate=target)
+            assert plan["feasible"] is True
+            after = pd.DataFrame([{
+                "city": row["city"],
+                "active_fleet": int(row["active_fleet"]),
+                "service_centres": int(row["service_centres"]) + int(plan["extra_centres"]),
+                "avg_tat_days": round(max(0.0, float(row["avg_tat_days"]) - float(plan["tat_improvement"])), 2),
+                "parts_pendency_pct": max(0.0, float(row["parts_pendency_pct"]) - int(plan["parts_improvement"])),
+            }])
+            tier = compute_city_scores(after, 1000, 2.5, 5.0).iloc[0]["gate_status"].split(" ")[0]
+            if target == "GREEN":
+                assert tier == "GREEN"
+            else:
+                assert tier in {"AMBER", "GREEN"}
+
+    zw = {"city": "ZeroCity", "active_fleet": 2000, "service_centres": 0, "avg_tat_days": 1.0, "parts_pendency_pct": 5}
+    zw_plan = solve_min_interventions(zw, target_gate="GREEN")
+    assert zw_plan["feasible"] is True and zw_plan["extra_centres"] >= 1

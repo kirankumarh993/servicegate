@@ -2,7 +2,7 @@
   "schema": "servicegate.irys_swarms_bridge.v1",
   "source_schema": "servicegate.stateful_blackboard.v1",
   "upstream_reference": "https://github.com/dl1683/irys-stateful-swarms",
-  "exported_at": "2026-12-22T19:55:19+00:00",
+  "exported_at": "2026-12-24T15:51:05+00:00",
   "task": {
     "task_id": "servicegate-fy26-e2w-readiness",
     "domain": "india-e2w-service-debt",
@@ -40,8 +40,8 @@
         "supports": [],
         "confidence": 1.0,
         "worker": "seed_planner",
-        "source": "sample_fy26_demo",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "source": "sample",
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e002",
@@ -54,8 +54,8 @@
         ],
         "confidence": 1.0,
         "worker": "data_ingestor",
-        "source": "sample_fy26_demo",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "source": "sample",
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e003",
@@ -68,8 +68,8 @@
         ],
         "confidence": 1.0,
         "worker": "scoring_engine",
-        "source": "sample_fy26_demo",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "source": "sample",
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e004",
@@ -82,22 +82,22 @@
         ],
         "confidence": 1.0,
         "worker": "gate_evaluator",
-        "source": "sample_fy26_demo",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "source": "sample",
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e005",
         "type": "gap",
         "scope": "Lucknow",
         "iteration": 0,
-        "content": "Lucknow blockers: fleet load 1867 > target 1000/centre; TAT 8.9d > Amber limit 5.0d; parts pendency 41% >= 15% threshold.",
+        "content": "Lucknow blockers: fleet load 1867 > target 1000/centre; TAT 8.9d > Amber limit 5.0d; parts pendency 41% >= 15% threshold; composite score 78.5 >= 60.0 RED limit.",
         "supports": [
           "e004"
         ],
         "confidence": 0.95,
         "worker": "gate_evaluator",
-        "source": "sample_fy26_demo",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "source": "sample",
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e006",
@@ -110,8 +110,8 @@
         ],
         "confidence": 1.0,
         "worker": "data_ingestor",
-        "source": "sample_fy26_demo",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "source": "sample",
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e007",
@@ -124,8 +124,8 @@
         ],
         "confidence": 1.0,
         "worker": "scoring_engine",
-        "source": "sample_fy26_demo",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "source": "sample",
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e008",
@@ -138,22 +138,22 @@
         ],
         "confidence": 1.0,
         "worker": "gate_evaluator",
-        "source": "sample_fy26_demo",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "source": "sample",
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e009",
         "type": "gap",
         "scope": "Jaipur",
         "iteration": 0,
-        "content": "Jaipur blockers: fleet load 1773 > target 1000/centre; TAT 7.8d > Amber limit 5.0d; parts pendency 35% >= 15% threshold.",
+        "content": "Jaipur blockers: fleet load 1773 > target 1000/centre; TAT 7.8d > Amber limit 5.0d; parts pendency 35% >= 15% threshold; composite score 71.0 >= 60.0 RED limit.",
         "supports": [
           "e008"
         ],
         "confidence": 0.95,
         "worker": "gate_evaluator",
-        "source": "sample_fy26_demo",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "source": "sample",
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e010",
@@ -166,8 +166,8 @@
         ],
         "confidence": 1.0,
         "worker": "data_ingestor",
-        "source": "sample_fy26_demo",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "source": "sample",
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e011",
@@ -180,8 +180,8 @@
         ],
         "confidence": 1.0,
         "worker": "scoring_engine",
-        "source": "sample_fy26_demo",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "source": "sample",
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e012",
@@ -194,8 +194,8 @@
         ],
         "confidence": 1.0,
         "worker": "gate_evaluator",
-        "source": "sample_fy26_demo",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "source": "sample",
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e013",
@@ -208,8 +208,8 @@
         ],
         "confidence": 0.95,
         "worker": "gate_evaluator",
-        "source": "sample_fy26_demo",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "source": "sample",
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e014",
@@ -222,8 +222,8 @@
         ],
         "confidence": 1.0,
         "worker": "data_ingestor",
-        "source": "sample_fy26_demo",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "source": "sample",
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e015",
@@ -236,8 +236,8 @@
         ],
         "confidence": 1.0,
         "worker": "scoring_engine",
-        "source": "sample_fy26_demo",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "source": "sample",
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e016",
@@ -250,22 +250,22 @@
         ],
         "confidence": 1.0,
         "worker": "gate_evaluator",
-        "source": "sample_fy26_demo",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "source": "sample",
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e017",
         "type": "gap",
         "scope": "Hyderabad",
         "iteration": 0,
-        "content": "Hyderabad blockers: fleet load 1077 > target 1000/centre; TAT 3.4d > Green limit 2.5d; parts pendency 18% >= 15% threshold.",
+        "content": "Hyderabad blockers: fleet load 1077 > target 1000/centre; TAT 3.4d > Green limit 2.5d; parts pendency 18% >= 15% threshold; composite score 36.9 >= 35.0 AMBER limit.",
         "supports": [
           "e016"
         ],
         "confidence": 0.95,
         "worker": "gate_evaluator",
-        "source": "sample_fy26_demo",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "source": "sample",
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e018",
@@ -278,8 +278,8 @@
         ],
         "confidence": 1.0,
         "worker": "data_ingestor",
-        "source": "sample_fy26_demo",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "source": "sample",
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e019",
@@ -292,8 +292,8 @@
         ],
         "confidence": 1.0,
         "worker": "scoring_engine",
-        "source": "sample_fy26_demo",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "source": "sample",
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e020",
@@ -306,8 +306,8 @@
         ],
         "confidence": 1.0,
         "worker": "gate_evaluator",
-        "source": "sample_fy26_demo",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "source": "sample",
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e021",
@@ -320,8 +320,8 @@
         ],
         "confidence": 1.0,
         "worker": "data_ingestor",
-        "source": "sample_fy26_demo",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "source": "sample",
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e022",
@@ -334,8 +334,8 @@
         ],
         "confidence": 1.0,
         "worker": "scoring_engine",
-        "source": "sample_fy26_demo",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "source": "sample",
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e023",
@@ -348,8 +348,8 @@
         ],
         "confidence": 1.0,
         "worker": "gate_evaluator",
-        "source": "sample_fy26_demo",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "source": "sample",
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e024",
@@ -365,8 +365,8 @@
         ],
         "confidence": 1.0,
         "worker": "gate_evaluator",
-        "source": "sample_fy26_demo",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "source": "sample",
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e025",
@@ -378,7 +378,7 @@
         "confidence": 1.0,
         "worker": "extraction_auditor",
         "source": "guardrail_lab:irys_quick",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e026",
@@ -392,7 +392,7 @@
         "confidence": 1.0,
         "worker": "schema_validator",
         "source": "guardrail_lab:irys_quick",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e027",
@@ -406,7 +406,7 @@
         "confidence": 0.95,
         "worker": "guardrail_gate",
         "source": "guardrail_lab:irys_quick",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "created_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "e028",
@@ -420,7 +420,7 @@
         "confidence": 1.0,
         "worker": "guardrail_gate",
         "source": "guardrail_lab:irys_quick",
-        "created_at": "2026-12-22T19:55:19+00:00"
+        "created_at": "2026-12-24T15:51:05+00:00"
       }
     ],
     "signals": [
@@ -439,7 +439,7 @@
           "e017"
         ],
         "iteration_created": 0,
-        "updated_at": "2026-12-22T19:55:19+00:00"
+        "updated_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "s002",
@@ -450,7 +450,7 @@
         "status": "open",
         "resolution_refs": [],
         "iteration_created": 0,
-        "updated_at": "2026-12-22T19:55:19+00:00"
+        "updated_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "s003",
@@ -461,7 +461,7 @@
         "status": "open",
         "resolution_refs": [],
         "iteration_created": 0,
-        "updated_at": "2026-12-22T19:55:19+00:00"
+        "updated_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "s004",
@@ -472,7 +472,7 @@
         "status": "open",
         "resolution_refs": [],
         "iteration_created": 0,
-        "updated_at": "2026-12-22T19:55:19+00:00"
+        "updated_at": "2026-12-24T15:51:05+00:00"
       },
       {
         "id": "s005",
@@ -483,7 +483,7 @@
         "status": "open",
         "resolution_refs": [],
         "iteration_created": 0,
-        "updated_at": "2026-12-22T19:55:19+00:00"
+        "updated_at": "2026-12-24T15:51:05+00:00"
       }
     ]
   }
