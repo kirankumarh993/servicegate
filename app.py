@@ -166,7 +166,7 @@ if st.session_state.toast_msg:
 st.markdown(
     """
     <div class="sg-hero">
-        <span class="sg-badge">ServiceGate v4.1 · Stateful Audit &amp; Guardrails</span>
+        <span class="sg-badge">ServiceGate v4.2 · Stateful Audit &amp; Guardrails</span>
         <h1>ServiceGate ⚡</h1>
         <p>Check whether a city's repair network can handle more EV deliveries — in 30 seconds. Explore sample cities, edit live, simulate fixes, and inspect the provenance-tracked Audit Blackboard.</p>
     </div>
