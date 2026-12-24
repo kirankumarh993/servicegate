@@ -4,11 +4,11 @@
 [![CI](https://github.com/kirankumarh993/servicegate/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kirankumarh993/servicegate/actions/workflows/ci.yml)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)
-![Tests: 24 passing](https://img.shields.io/badge/tests-24%20passing-brightgreen.svg)
+![Tests: 30 passing](https://img.shields.io/badge/tests-30%20passing-brightgreen.svg)
 
 **Live App:** [servicegate-7duyz5rrb6qw8zeo45w3e2.streamlit.app](https://servicegate-7duyz5rrb6qw8zeo45w3e2.streamlit.app/)  
 **Demo Video (1:37, narrated):** [Watch on LinkedIn](https://lnkd.in/p/dDYqUUZb) · [Backup on Google Drive](https://drive.google.com/file/d/1t6MVQiRh5xx-x66OQEwqB_SeZb-i7kCy/view?usp=sharing)  
-**Release:** ServiceGate v4.1 (bridge & guardrail updates on `main`)
+**Release:** [ServiceGate v4.2](https://github.com/kirankumarh993/servicegate/releases/tag/v4.2)
 
 **ServiceGate** is an open-source Python & Streamlit decision-gate scorecard that tells EV operations, service, and growth teams whether a city's repair network can safely absorb more vehicle deliveries—before ramping sales.
 
@@ -60,24 +60,24 @@ CSV Upload / Live Editor / Sample Data
    Schema, bounds, finiteness, whole-number & case-insensitive duplicate checks
               │
               ▼
-   src/scoring.py  (compute_city_scores)
-   35/40/25 formula, TAT overrides, zero-workshop RED floor (60.0), action copy
+   src/scoring.py  (compute_city_scores + solve_min_interventions)
+   35/40/25 formula, TAT overrides, zero-workshop RED floor (60.0), verified min-fix solver
               │
               ▼
    src/blackboard.py  (StatefulBlackboard)
-   SHA-256 deduplicated iterations · immutable typed entries
+   Full SHA-256 deduplicated iterations · immutable entries & frozen signals
    (strategy → observation → calculation → analysis → gap)
-   Targeted signals (open → addressed / expired) · verified evidence_refs
+   Targeted signals (open → addressed / expired) · verified evidence_refs · JSON I/O
               │
               ▼
-   app.py  (6-Tab Streamlit UI)
-   Dashboard & Actions │ Edit / Add Cities │ What-If Simulator │ Audit Blackboard │ How It Works
+   app.py  (6-Tab Streamlit UI) + src/cli.py
+   Dashboard & Actions │ Edit / Add Cities │ What-If Simulator │ AI Guardrail Lab │ Audit Blackboard │ How It Works
 ```
 
-- **Strict provenance:** Every entry verifies its upstream `evidence_refs` IDs exist before appending (`ValueError` on broken links) and uses frozen dataclasses to prevent mutation.
-- **Deterministic deduplication:** A SHA-256 state fingerprint prevents Streamlit reruns from flooding the log unless data or policy thresholds change.
-- **Signal lifecycle:** Policy or data changes increment the iteration and mark prior unresolved questions `expired`; logging an improving scenario from the **What-If Simulator** marks that city's open signal `addressed` with a linked calculation reference.
-- **Interactive lineage tracer & export:** Walk any entry backward to its `strategy` root directly inside the **Audit Blackboard** tab and export JSON (`servicegate.stateful_blackboard.v1`) or CSV audit logs.
+- **Strict provenance:** Every entry verifies its upstream `evidence_refs` IDs exist before appending (`ValueError` on broken links) and both entries and signals use frozen dataclasses to prevent mutation.
+- **Deterministic deduplication:** A full 64-char SHA-256 state fingerprint prevents Streamlit reruns from flooding the log unless data or policy thresholds change.
+- **Signal lifecycle:** Policy or data changes increment the iteration and mark prior unresolved questions `expired`; logging an improving scenario from the **What-If Simulator** marks that city's current-iteration open signal `addressed` with a linked calculation reference.
+- **Interactive lineage tracer, reload & bridge export:** Walk any entry backward to its `strategy` root directly inside the **Audit Blackboard** tab, export/resume JSON (`servicegate.stateful_blackboard.v1`), or export the Irys bridge envelope (`servicegate.irys_swarms_bridge.v1`).
 
 ---
 
@@ -136,20 +136,19 @@ Bengaluru,42000,48,1.6,8
 Pune,31000,22,5.2,26
 ```
 
-Validation rules enforced centrally in `src/data.py`:
+Validation rules enforced centrally in `src/data.py` (for both CSV uploads and live edits in **Edit / Add Cities**):
 - Case-insensitive duplicate city names are rejected.
-- `active_fleet` (`>= 0`) and `service_centres` (`>= 1`) must be finite whole numbers.
+- `active_fleet` (`>= 0`) and `service_centres` (`>= 0`) must be finite whole numbers (booleans rejected; valid Excel thousands-separator commas normalized; UTF-8 BOM `utf-8-sig` supported). Any city with `service_centres = 0` and `active_fleet > 0` is automatically forced **RED** with a score floor of `60.0`.
 - `avg_tat_days` (`>= 0`) must be finite numeric.
 - `parts_pendency_pct` must be finite numeric between `0` and `100`.
-
-*(Direct callers of `src/scoring.py:compute_city_scores()` can still pass `service_centres = 0`; any city with active vehicles and zero workshops is automatically forced **RED** with a score floor of `60.0`.)*
+- Same-filename re-uploads are detected via full SHA-256 content signatures, and invalid uploads show an inline error without blanking out the rest of the app.
 
 ---
 
 ## Run Locally & Verify Tests
 
 ```bash
-git clone [https://github.com/kirankumarh993/servicegate.git](https://github.com/kirankumarh993/servicegate.git)
+git clone https://github.com/kirankumarh993/servicegate.git
 cd servicegate
 python -m venv .venv
 source .venv/bin/activate  # On Windows: .venv\Scripts\activate
