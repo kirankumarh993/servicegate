@@ -452,7 +452,7 @@ class StatefulBlackboard:
         tat_imp = round(float(tat_improvement), 2)
         parts_imp = int(parts_improvement)
 
-        if extra_c == 0 and tat_imp == 0.0 and parts_imp == 0:
+        if extra_c == 0 and math.isclose(tat_imp, 0.0, abs_tol=1e-9) and parts_imp == 0:
             return False
 
         for col in ("service_debt_score", "gate_status"):

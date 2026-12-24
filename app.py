@@ -1,5 +1,7 @@
 """ServiceGate: EV Service-Readiness Gate Scorecard."""
 
+import math
+
 import pandas as pd
 import plotly.express as px
 import streamlit as st
@@ -804,7 +806,11 @@ with tab_whatif:
         )
 
     st.divider()
-    is_noop = extra_centres == 0 and round(float(tat_improvement), 2) == 0.0 and int(parts_improvement) == 0
+    is_noop = (
+        extra_centres == 0
+        and math.isclose(round(float(tat_improvement), 2), 0.0, abs_tol=1e-9)
+        and int(parts_improvement) == 0
+    )
     if st.button(
         "Record Scenario to Audit Blackboard",
         type="primary",
